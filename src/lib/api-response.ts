@@ -1,0 +1,71 @@
+import { NextResponse } from "next/server";
+import { logServerError, toSafeErrorPayload } from "@/lib/errors";
+import { generateCorrelationId } from "@/lib/utils";
+import type { ApiErrorResponse, ApiSuccessResponse } from "@/types";
+
+/**
+ * Builds a standardized typed API success envelope.
+ */
+export function createApiSuccess<T>(
+  data: T,
+  requestId = generateCorrelationId(),
+): ApiSuccessResponse<T> {
+  return {
+    success: true,
+    data,
+    meta: {
+      timestamp: new Date().toISOString(),
+      requestId,
+    },
+  };
+}
+
+/**
+ * Builds a standardized typed API error envelope from an unknown failure without exposing internals.
+ */
+export function createApiError(
+  error: unknown,
+  requestId = generateCorrelationId(),
+): { statusCode: number; body: ApiErrorResponse } {
+  const safe = toSafeErrorPayload(error);
+
+  return {
+    statusCode: safe.statusCode,
+    body: {
+      success: false,
+      error: {
+        code: safe.code,
+        message: safe.message,
+        ...(safe.details ? { details: safe.details } : {}),
+      },
+      meta: {
+        timestamp: new Date().toISOString(),
+        requestId,
+      },
+    },
+  };
+}
+
+/**
+ * Returns a NextResponse with a standardized success JSON payload.
+ */
+export function jsonSuccess<T>(
+  data: T,
+  status = 200,
+  requestId = generateCorrelationId(),
+): NextResponse<ApiSuccessResponse<T>> {
+  return NextResponse.json(createApiSuccess(data, requestId), { status });
+}
+
+/**
+ * Logs a server error safely and returns a sanitized NextResponse JSON error payload.
+ */
+export function jsonError(
+  error: unknown,
+  context?: string,
+  requestId = generateCorrelationId(),
+): NextResponse<ApiErrorResponse> {
+  logServerError(error, context);
+  const { statusCode, body } = createApiError(error, requestId);
+  return NextResponse.json(body, { status: statusCode });
+}

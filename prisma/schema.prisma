@@ -1,0 +1,12 @@
+// Prisma ORM 7 Schema
+// Business models will be added incrementally in subsequent development phases.
+// See docs/database-setup.md for migration and client generation workflow.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}

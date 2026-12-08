@@ -1,0 +1,12 @@
+node_modules
+.next
+out
+build
+coverage
+src/generated
+playwright-report
+test-results
+*.tsbuildinfo
+next-env.d.ts
+pnpm-lock.yaml
+package-lock.json
