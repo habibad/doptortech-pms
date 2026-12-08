@@ -49,12 +49,14 @@ Each domain module exposes a barrel `index.ts` and will contain `components/`, `
 ## Security Status (Phase 1 vs Future Phases)
 
 **Implemented in Phase 1:**
+
 - Strict server/client module isolation (`server-only` boundaries on DB and server env).
 - Zod validation of environment variables (`src/lib/env.ts`).
 - Safe error normalization (`src/lib/errors/app-error.ts`) that prevents leaking stack traces or DB credentials to HTTP clients.
 - Safe `/api/health` response format.
 
 **Deferred to Later Phases (Not Yet Implemented):**
+
 - User authentication, password hashing, and session management (`auth` module).
 - Runtime RBAC enforcement on routes and Server Actions.
 - Rate limiting, CSRF protection for mutations, and persistent audit logging.

@@ -1,0 +1,187 @@
+import type { AgencyClient } from "./types";
+
+export const AGENCY_CLIENTS: AgencyClient[] = [
+  {
+    id: "cli-nova",
+    companyName: "NovaHealth Diagnostics Ltd.",
+    clientType: "Enterprise",
+    country: "United Kingdom",
+    industry: "Healthcare Technology",
+    status: "Active",
+    createdAt: "2026-06-12",
+    website: "https://novahealth.example.com",
+    notes: "Strict GDPR compliance requirements. Weekly Tuesday review call at 15:00 UTC.",
+    contacts: [
+      {
+        id: "con-nova-1",
+        name: "Dr. Elena Vance",
+        email: "elena.vance@novahealth.example.com",
+        phone: "+44 20 7946 0192",
+        designation: "VP of Digital Operations",
+        isPrimary: true,
+      },
+      {
+        id: "con-nova-2",
+        name: "Marcus Sterling",
+        email: "m.sterling@novahealth.example.com",
+        phone: "+44 20 7946 0441",
+        designation: "IT Compliance Lead",
+        isPrimary: false,
+      },
+    ],
+    documents: [
+      {
+        id: "doc-nova-1",
+        name: "NovaHealth_MSA_2026.pdf",
+        type: "Contract",
+        size: "1.8 MB",
+        uploadedAt: "2026-08-29",
+      },
+      {
+        id: "doc-nova-2",
+        name: "Patient_Portal_Security_Checklist.xlsx",
+        type: "Compliance",
+        size: "420 KB",
+        uploadedAt: "2026-09-05",
+      },
+    ],
+  },
+  {
+    id: "cli-meridian",
+    companyName: "Meridian Freight & Logistics",
+    clientType: "Enterprise",
+    country: "United States",
+    industry: "Supply Chain",
+    status: "Active",
+    createdAt: "2026-07-04",
+    website: "https://meridianfreight.example.com",
+    notes: "Operates across US East & Central shifts; prefers concise Slack/email summaries.",
+    contacts: [
+      {
+        id: "con-meridian-1",
+        name: "Daniel Mercer",
+        email: "d.mercer@meridianfreight.example.com",
+        phone: "+1 (312) 555-0184",
+        designation: "Director of Fleet Systems",
+        isPrimary: true,
+      },
+    ],
+    documents: [
+      {
+        id: "doc-meridian-1",
+        name: "Meridian_Dispatch_API_Spec.pdf",
+        type: "Technical Spec",
+        size: "2.4 MB",
+        uploadedAt: "2026-09-18",
+      },
+    ],
+  },
+  {
+    id: "cli-kestrel",
+    companyName: "Kestrel Treasury Group",
+    clientType: "Startup",
+    country: "Singapore",
+    industry: "FinTech",
+    status: "Active",
+    createdAt: "2026-08-19",
+    website: "https://kestreltreasury.example.com",
+    notes: "Fast-moving product team. Requires explicit scope freeze before sprint transitions.",
+    contacts: [
+      {
+        id: "con-kestrel-1",
+        name: "Rachel Tan",
+        email: "rachel@kestreltreasury.example.com",
+        phone: "+65 6789 4321",
+        designation: "Head of Product",
+        isPrimary: true,
+      },
+    ],
+    documents: [
+      {
+        id: "doc-kestrel-1",
+        name: "Kestrel_Board_Reporting_Wireframes.pdf",
+        type: "Design Brief",
+        size: "5.1 MB",
+        uploadedAt: "2026-10-04",
+      },
+    ],
+  },
+  {
+    id: "cli-solaris",
+    companyName: "Solaris Retail Collective",
+    clientType: "SMB",
+    country: "Canada",
+    industry: "E-Commerce",
+    status: "Active",
+    createdAt: "2026-05-02",
+    website: "https://solarisretail.example.com",
+    notes: "Completed Phase 1 storefront; negotiating Phase 2 loyalty engine.",
+    contacts: [
+      {
+        id: "con-solaris-1",
+        name: "Claire Beaumont",
+        email: "claire@solarisretail.example.com",
+        phone: "+1 (416) 555-0133",
+        designation: "E-Commerce Manager",
+        isPrimary: true,
+      },
+    ],
+    documents: [
+      {
+        id: "doc-solaris-1",
+        name: "Solaris_Checkout_Signoff.pdf",
+        type: "Delivery Signoff",
+        size: "890 KB",
+        uploadedAt: "2026-11-14",
+      },
+    ],
+  },
+  {
+    id: "cli-atlas",
+    companyName: "Atlas EdTech Academy",
+    clientType: "Startup",
+    country: "Australia",
+    industry: "Education",
+    status: "Active",
+    createdAt: "2026-09-22",
+    website: "https://atlasedtech.example.com",
+    notes: "Project paused mid-execution pending internal curriculum restructuring.",
+    contacts: [
+      {
+        id: "con-atlas-1",
+        name: "Liam O'Connor",
+        email: "liam@atlasedtech.example.com",
+        phone: "+61 2 8000 4120",
+        designation: "Co-Founder",
+        isPrimary: true,
+      },
+    ],
+    documents: [],
+  },
+  {
+    id: "cli-veloce",
+    companyName: "Veloce Mobility Partners",
+    clientType: "Agency Partner",
+    country: "Germany",
+    industry: "Mobility & SaaS",
+    status: "Prospect",
+    createdAt: "2026-11-28",
+    website: "https://velocemobility.example.com",
+    notes: "Evaluating multi-region fleet telemetry dashboard proposal.",
+    contacts: [
+      {
+        id: "con-veloce-1",
+        name: "Lukas Weber",
+        email: "l.weber@velocemobility.example.com",
+        phone: "+49 30 901820",
+        designation: "Operations Partner",
+        isPrimary: true,
+      },
+    ],
+    documents: [],
+  },
+];
+
+export function getClientById(id: string): AgencyClient | undefined {
+  return AGENCY_CLIENTS.find((client) => client.id === id);
+}

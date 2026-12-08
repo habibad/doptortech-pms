@@ -29,8 +29,7 @@ export const dateRangeSchema = z
   });
 
 export type ValidationResult<T> =
-  | { success: true; data: T }
-  | { success: false; error: ValidationError };
+  { success: true; data: T } | { success: false; error: ValidationError };
 
 /**
  * Formats Zod validation issues into structured field-level error details.

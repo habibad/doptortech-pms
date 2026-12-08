@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-test("foundation landing page and health endpoint respond", async ({ page, request }) => {
-  await page.goto("/");
-  await expect(page.getByText("Phase 1 — Foundation")).toBeVisible();
+test("dashboard and health endpoint respond", async ({ page, request }) => {
+  await page.goto("/dashboard");
+  await expect(page.getByRole("heading", { name: "Agency Operations Dashboard" })).toBeVisible();
 
   const healthResponse = await request.get("/api/health");
   expect([200, 503]).toContain(healthResponse.status());

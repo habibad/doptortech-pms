@@ -1,0 +1,86 @@
+import type { MonthlyReportSnapshot } from "./types";
+
+export const MONTHLY_REPORTS: MonthlyReportSnapshot[] = [
+  {
+    id: "rep-2026-11",
+    periodName: "November 2026",
+    month: 11,
+    year: 2026,
+    versionNumber: 2,
+    status: "Published",
+    publishedAt: "2026-12-03",
+    sameMonthOperational: {
+      totalQueriesReceived: 14,
+      assignedQueries: 13,
+      qualifiedQueries: 9,
+      projectsLaunched: 4,
+      projectsDelivered: 2,
+      projectsCancelled: 0,
+      refundAmountUsd: 0,
+      avgDeliveryDays: 64,
+      queryToLaunchRatioPercent: 28.6,
+    },
+    cohortConversion: {
+      cohortMonthLabel: "September 2026 Query Cohort",
+      queriesInCohort: 11,
+      wonFromCohort: 4,
+      launchedFromCohort: 4,
+      deliveredFromCohort: 2,
+      cohortLaunchRatePercent: 36.4,
+    },
+    servicePerformance: [
+      { service: "Web Application", projectsCount: 5, revenueUsd: 137500, onTimeRatePercent: 88 },
+      { service: "UI/UX Design", projectsCount: 3, revenueUsd: 25500, onTimeRatePercent: 92 },
+      { service: "API Integration", projectsCount: 3, revenueUsd: 38000, onTimeRatePercent: 80 },
+      { service: "Data Visualization", projectsCount: 1, revenueUsd: 10000, onTimeRatePercent: 95 },
+    ],
+    leadSourcePerformance: [
+      { source: "Clutch", queries: 4, wonDeals: 2, conversionRatePercent: 50 },
+      { source: "Referral", queries: 5, wonDeals: 2, conversionRatePercent: 40 },
+      { source: "LinkedIn", queries: 3, wonDeals: 1, conversionRatePercent: 33.3 },
+      { source: "Inbound Web", queries: 2, wonDeals: 0, conversionRatePercent: 0 },
+    ],
+    cancellationReasons: [
+      { reason: "Client Strategy / Acquisition Pivot", count: 1, refundUsd: 7200 },
+    ],
+  },
+  {
+    id: "rep-2026-12",
+    periodName: "December 2026 (MTD)",
+    month: 12,
+    year: 2026,
+    versionNumber: 1,
+    status: "Draft",
+    sameMonthOperational: {
+      totalQueriesReceived: 8,
+      assignedQueries: 7,
+      qualifiedQueries: 5,
+      projectsLaunched: 1,
+      projectsDelivered: 0,
+      projectsCancelled: 0,
+      refundAmountUsd: 0,
+      avgDeliveryDays: 58,
+      queryToLaunchRatioPercent: 12.5,
+    },
+    cohortConversion: {
+      cohortMonthLabel: "October 2026 Query Cohort",
+      queriesInCohort: 12,
+      wonFromCohort: 3,
+      launchedFromCohort: 3,
+      deliveredFromCohort: 1,
+      cohortLaunchRatePercent: 25.0,
+    },
+    servicePerformance: [
+      { service: "Web Application", projectsCount: 4, revenueUsd: 113500, onTimeRatePercent: 85 },
+      { service: "API Integration", projectsCount: 2, revenueUsd: 22000, onTimeRatePercent: 78 },
+    ],
+    leadSourcePerformance: [
+      { source: "Referral", queries: 3, wonDeals: 1, conversionRatePercent: 33.3 },
+      { source: "Inbound Web", queries: 3, wonDeals: 1, conversionRatePercent: 33.3 },
+      { source: "Upwork", queries: 2, wonDeals: 0, conversionRatePercent: 0 },
+    ],
+    cancellationReasons: [
+      { reason: "Pending Client Restructuring Review", count: 1, refundUsd: 5850 },
+    ],
+  },
+];

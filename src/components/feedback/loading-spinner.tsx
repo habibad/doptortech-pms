@@ -14,7 +14,10 @@ export function LoadingSpinner({ label = "Loading...", className }: LoadingSpinn
     <div
       role="status"
       aria-live="polite"
-      className={cn("flex items-center justify-center gap-2 text-sm text-muted-foreground", className)}
+      className={cn(
+        "flex items-center justify-center gap-2 text-sm text-muted-foreground",
+        className,
+      )}
     >
       <Loader2Icon className="size-4 animate-spin" aria-hidden="true" />
       <span>{label}</span>

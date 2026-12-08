@@ -16,6 +16,9 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  console.error("[seed] Seed script failed:", error instanceof Error ? error.message : String(error));
+  console.error(
+    "[seed] Seed script failed:",
+    error instanceof Error ? error.message : String(error),
+  );
   process.exitCode = 1;
 });

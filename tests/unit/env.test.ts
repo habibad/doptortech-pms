@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  getDatabaseUrl,
-  getPublicEnv,
-  isDatabaseConfigured,
-  requireDatabaseUrl,
-} from "@/lib/env";
+import { getDatabaseUrl, getPublicEnv, isDatabaseConfigured, requireDatabaseUrl } from "@/lib/env";
 
 describe("environment validation", () => {
   const originalEnv = { ...process.env };

@@ -2,23 +2,23 @@
 
 ## Directory Responsibilities
 
-| Path | Responsibility |
-| --- | --- |
-| `src/app/` | Next.js App Router layouts, route groups (`(public)`, `(auth)`, `(dashboard)`), error/loading boundaries, and API Route Handlers (`api/health`). |
-| `src/components/ui/` | Official `shadcn/ui` primitive components generated via CLI. |
-| `src/components/shared/` | Business-independent reusable layout/UI components (`PageContainer`). |
-| `src/components/forms/` | Shared form layout and wrapper primitives (`FormSection`). |
-| `src/components/feedback/` | Loading indicators and error boundary displays. |
-| `src/components/providers/` | Client-side React Context providers (`AppProviders`). |
-| `src/modules/` | Feature-oriented domain modules (`auth`, `clients`, `sales`, `projects`, `tasks`, etc.). |
-| `src/lib/` | Core shared utilities (`env.ts`, `prisma.ts`, `utils.ts`, `constants.ts`, `api-response.ts`, `errors/`, `validations/`). |
-| `src/server/` | Server-side infrastructure: Prisma factory (`database/`), `BaseService` (`services/`), `BaseRepository` (`repositories/`), and RBAC/security guards (`security/`). |
-| `src/hooks/` | Reusable client React hooks (`useMounted`). |
-| `src/types/` | Shared TypeScript interfaces (`ApiResponse`, `PaginatedResult`). |
-| `src/config/` | Static application configuration (`siteConfig`). |
-| `prisma/` | Prisma schema, future migrations, and seed entry point. |
-| `scripts/` | Operational CLI scripts (`test-database.ts`). |
-| `tests/` | Unit (`tests/unit/`), integration (`tests/integration/`), and E2E (`tests/e2e/`) test suites. |
+| Path                        | Responsibility                                                                                                                                                     |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/app/`                  | Next.js App Router layouts, route groups (`(public)`, `(auth)`, `(dashboard)`), error/loading boundaries, and API Route Handlers (`api/health`).                   |
+| `src/components/ui/`        | Official `shadcn/ui` primitive components generated via CLI.                                                                                                       |
+| `src/components/shared/`    | Business-independent reusable layout/UI components (`PageContainer`).                                                                                              |
+| `src/components/forms/`     | Shared form layout and wrapper primitives (`FormSection`).                                                                                                         |
+| `src/components/feedback/`  | Loading indicators and error boundary displays.                                                                                                                    |
+| `src/components/providers/` | Client-side React Context providers (`AppProviders`).                                                                                                              |
+| `src/modules/`              | Feature-oriented domain modules (`auth`, `clients`, `sales`, `projects`, `tasks`, etc.).                                                                           |
+| `src/lib/`                  | Core shared utilities (`env.ts`, `prisma.ts`, `utils.ts`, `constants.ts`, `api-response.ts`, `errors/`, `validations/`).                                           |
+| `src/server/`               | Server-side infrastructure: Prisma factory (`database/`), `BaseService` (`services/`), `BaseRepository` (`repositories/`), and RBAC/security guards (`security/`). |
+| `src/hooks/`                | Reusable client React hooks (`useMounted`).                                                                                                                        |
+| `src/types/`                | Shared TypeScript interfaces (`ApiResponse`, `PaginatedResult`).                                                                                                   |
+| `src/config/`               | Static application configuration (`siteConfig`).                                                                                                                   |
+| `prisma/`                   | Prisma schema, future migrations, and seed entry point.                                                                                                            |
+| `scripts/`                  | Operational CLI scripts (`test-database.ts`).                                                                                                                      |
+| `tests/`                    | Unit (`tests/unit/`), integration (`tests/integration/`), and E2E (`tests/e2e/`) test suites.                                                                      |
 
 ## Adding a New Feature Module (Phase 2+)
 

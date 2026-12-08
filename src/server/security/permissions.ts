@@ -39,7 +39,10 @@ export function assertAuthenticated(actor: ActorIdentity | null | undefined): Ac
 /**
  * Guards server operations against unauthorized roles.
  */
-export function assertRole(actor: ActorIdentity | null | undefined, allowedRoles: readonly EmployeeType[]): ActorIdentity {
+export function assertRole(
+  actor: ActorIdentity | null | undefined,
+  allowedRoles: readonly EmployeeType[],
+): ActorIdentity {
   const authenticated = assertAuthenticated(actor);
 
   if (!allowedRoles.includes(authenticated.role)) {

@@ -23,10 +23,7 @@ export function formatDate(
 /**
  * Formats a Date or date-compatible value including time.
  */
-export function formatDateTime(
-  value: Date | string | number,
-  locale = "en-US",
-): string {
+export function formatDateTime(value: Date | string | number, locale = "en-US"): string {
   return formatDate(
     value,
     {
@@ -43,11 +40,7 @@ export function formatDateTime(
 /**
  * Formats a numeric amount into a localized currency string.
  */
-export function formatCurrency(
-  amount: number,
-  currency = "USD",
-  locale = "en-US",
-): string {
+export function formatCurrency(amount: number, currency = "USD", locale = "en-US"): string {
   if (!Number.isFinite(amount)) {
     return formatCurrency(0, currency, locale);
   }

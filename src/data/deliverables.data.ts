@@ -1,0 +1,117 @@
+import type { Deliverable } from "./types";
+
+export const DELIVERABLES: Deliverable[] = [
+  {
+    id: "del-001",
+    deliverableCode: "DEL-2026-001",
+    projectId: "prj-nova",
+    taskId: "tsk-102",
+    submittedById: "emp-saif",
+    title: "Clinician Diagnostic Sign-off Drawer (v2)",
+    description:
+      "Keyboard-accessible clinician diagnostic review drawer with abnormal range badges and sign-off state.",
+    versionNumber: 2,
+    submittedAt: "2026-12-08T08:50:00Z",
+    status: "Under Review",
+    reviewerId: "emp-tanvir",
+    latestFeedback: "Internal PM & lead developer code review in progress.",
+    clientDeliveryConfirmed: false,
+    attachments: [
+      { id: "att-01", name: "Clinician_Drawer_Walkthrough.mp4", size: "14.2 MB" },
+      { id: "att-02", name: "Accessibility_Checklist_v2.pdf", size: "480 KB" },
+    ],
+    reviews: [
+      {
+        id: "rev-01",
+        reviewerId: "emp-tanvir",
+        reviewType: "Internal Review",
+        decision: "Revision Required",
+        feedback: "v1 needed Escape key focus restoration when closing drawer.",
+        reviewedAt: "2026-12-05T15:00:00Z",
+      },
+      {
+        id: "rev-02",
+        reviewerId: "emp-tanvir",
+        reviewType: "Internal Review",
+        decision: "Under Review",
+        feedback: "v2 uploaded with focus restoration fix; verifying keyboard tests.",
+        reviewedAt: "2026-12-08T09:15:00Z",
+      },
+    ],
+  },
+  {
+    id: "del-002",
+    deliverableCode: "DEL-2026-002",
+    projectId: "prj-meridian",
+    taskId: "tsk-105",
+    submittedById: "emp-fahim",
+    title: "Carrier Settlement Batch CSV & ERP Sync",
+    description:
+      "POD-verified carrier payout export package with idempotency protection and ERP webhook reconciliation.",
+    versionNumber: 1,
+    submittedAt: "2026-12-05T14:20:00Z",
+    approvedAt: "2026-12-05T17:00:00Z",
+    status: "Approved",
+    reviewerId: "emp-tanvir",
+    latestFeedback: "Approved internally. Ready for client UAT batch once EDI retry queue unblocks.",
+    clientDeliveryConfirmed: false,
+    attachments: [{ id: "att-03", name: "ERP_Reconciliation_Test_Report.pdf", size: "740 KB" }],
+    reviews: [
+      {
+        id: "rev-03",
+        reviewerId: "emp-tanvir",
+        reviewType: "Internal Review",
+        decision: "Approved",
+        feedback: "Zero duplicate payout issues across 500 simulated carrier records.",
+        reviewedAt: "2026-12-05T17:00:00Z",
+      },
+    ],
+  },
+  {
+    id: "del-003",
+    deliverableCode: "DEL-2026-003",
+    projectId: "prj-kestrel",
+    taskId: "tsk-106",
+    submittedById: "emp-fahim",
+    title: "Executive Board Reporting Pack Exporter",
+    description: "Multi-entity treasury board pack PDF generator with cashflow charts.",
+    versionNumber: 1,
+    submittedAt: "2026-12-04T12:00:00Z",
+    status: "Submitted",
+    reviewerId: "emp-tanvir",
+    latestFeedback: "Awaiting final footer precision verification before client delivery sign-off.",
+    clientDeliveryConfirmed: false,
+    attachments: [{ id: "att-04", name: "Kestrel_Q4_Board_Sample.pdf", size: "2.1 MB" }],
+    reviews: [],
+  },
+  {
+    id: "del-004",
+    deliverableCode: "DEL-2026-004",
+    projectId: "prj-nova-rev",
+    taskId: "tsk-107",
+    submittedById: "emp-fahim",
+    title: "Diagnostic Lab Accreditation Upload Wizard",
+    description: "Self-service accreditation verification portal for partner labs.",
+    versionNumber: 1,
+    submittedAt: "2026-12-05T16:10:00Z",
+    status: "Revision Required",
+    reviewerId: "emp-tanvir",
+    latestFeedback: "Client review flagged Scottish postcode validation (EH1 1YZ). Fix in progress.",
+    clientDeliveryConfirmed: false,
+    attachments: [{ id: "att-05", name: "Lab_Wizard_QA_Notes.pdf", size: "390 KB" }],
+    reviews: [
+      {
+        id: "rev-04",
+        reviewerId: "emp-tanvir",
+        reviewType: "Client Review",
+        decision: "Revision Required",
+        feedback: "Postcode regex rejected valid EH1 1YZ format during client QA.",
+        reviewedAt: "2026-12-07T11:20:00Z",
+      },
+    ],
+  },
+];
+
+export function getDeliverableById(id: string): Deliverable | undefined {
+  return DELIVERABLES.find((item) => item.id === id);
+}
