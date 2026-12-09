@@ -3,13 +3,27 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { PlusIcon } from "lucide-react";
+import { toast } from "sonner";
 import { PageContainer } from "@/components/layout/page-container";
+import { useRolePreview } from "@/components/providers/role-preview-provider";
 import { DataTable, type DataTableColumn } from "@/components/shared/data-table";
 import { FilterToolbar } from "@/components/shared/filter-toolbar";
 import { PageHeader } from "@/components/shared/page-header";
 import { SearchInput } from "@/components/shared/search-input";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -17,8 +31,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import {
   DELIVERABLES,
+  PROJECT_TASKS,
+  PROJECTS,
   getMemberById,
   getProjectById,
   getTaskById,
@@ -28,17 +45,58 @@ import { formatDate } from "@/lib/utils";
 
 export default function DeliverablesPage() {
   const router = useRouter();
+  const { capabilities, currentMember } = useRolePreview();
+  const [deliverables, setDeliverables] = useState<Deliverable[]>(DELIVERABLES);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [submitOpen, setSubmitOpen] = useState(false);
+
+  const [projectId, setProjectId] = useState(PROJECTS[0].id);
+  const [taskId, setTaskId] = useState(PROJECT_TASKS[0].id);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+
+  const canSubmit = capabilities.canSubmitDeliverable || capabilities.role === "ADMIN_CEO";
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return DELIVERABLES.filter((d) => {
+    return deliverables.filter((d) => {
       if (statusFilter !== "All" && d.status !== statusFilter) return false;
       if (!q) return true;
       return d.deliverableCode.toLowerCase().includes(q) || d.title.toLowerCase().includes(q);
     });
-  }, [search, statusFilter]);
+  }, [deliverables, search, statusFilter]);
+
+  const handleCreateDeliverable = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim() || !description.trim()) {
+      toast.error("Deliverable title and description are required.");
+      return;
+    }
+    const project = getProjectById(projectId);
+    const created: Deliverable = {
+      id: `del-${Date.now()}`,
+      deliverableCode: `DEL-2026-${Math.floor(100 + Math.random() * 899)}`,
+      projectId,
+      taskId,
+      submittedById: currentMember.id,
+      title: title.trim(),
+      description: description.trim(),
+      versionNumber: 1,
+      submittedAt: new Date().toISOString(),
+      status: "Submitted",
+      reviewerId: project?.projectManagerId ?? "emp-tanvir",
+      latestFeedback: "Submitted for PM internal review.",
+      clientDeliveryConfirmed: false,
+      attachments: [{ id: `att-${Date.now()}`, name: "Deliverable_Release_Notes.pdf", size: "320 KB" }],
+      reviews: [],
+    };
+    setDeliverables((prev) => [created, ...prev]);
+    setTitle("");
+    setDescription("");
+    setSubmitOpen(false);
+    toast.success(`Submitted ${created.deliverableCode} in temporary demo state.`);
+  };
 
   const columns: DataTableColumn<Deliverable>[] = [
     {
@@ -112,6 +170,23 @@ export default function DeliverablesPage() {
       <PageHeader
         title="Deliverables & Reviews"
         description="Versioned deliverable submissions separating internal review approval from final client delivery confirmation."
+        actions={
+          canSubmit ? (
+            <Button size="sm" onClick={() => setSubmitOpen(true)}>
+              <PlusIcon className="mr-1.5 size-4" />
+              Submit Deliverable
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled
+              title="Switch Role Preview to Developer to submit deliverables"
+            >
+              Submit Deliverable (Developer Only)
+            </Button>
+          )
+        }
       />
 
       <FilterToolbar>
@@ -137,6 +212,70 @@ export default function DeliverablesPage() {
         getRowId={(row) => row.id}
         onRowClick={(row) => router.push(`/deliverables/${row.id}`)}
       />
+
+      <Dialog open={submitOpen} onOpenChange={setSubmitOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Submit Engineering Deliverable</DialogTitle>
+            <DialogDescription>
+              Temporary demo submission — client delivery confirmation remains separate from
+              submission &amp; internal approval.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateDeliverable} className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <Field>
+                <FieldLabel>Project</FieldLabel>
+                <Select value={projectId} onValueChange={(v) => v && setProjectId(v)}>
+                  <SelectTrigger>
+                    <SelectValue>{getProjectById(projectId)?.projectCode ?? projectId}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROJECTS.map((p) => (
+                      <SelectItem key={p.id} value={p.id}>
+                        {p.projectCode}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field>
+                <FieldLabel>Related Task</FieldLabel>
+                <Select value={taskId} onValueChange={(v) => v && setTaskId(v)}>
+                  <SelectTrigger>
+                    <SelectValue>{getTaskById(taskId)?.taskCode ?? taskId}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PROJECT_TASKS.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.taskCode}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+            <Field>
+              <FieldLabel>Deliverable Title *</FieldLabel>
+              <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+            </Field>
+            <Field>
+              <FieldLabel>Release Summary *</FieldLabel>
+              <Textarea
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </Field>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setSubmitOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit">Submit Deliverable</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </PageContainer>
   );
 }

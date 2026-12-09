@@ -23,6 +23,7 @@ import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -122,36 +123,38 @@ export function AppHeader({
             }
           />
           <DropdownMenuContent align="end" className="w-72">
-            <DropdownMenuLabel className="space-y-0.5">
-              <div className="text-xs font-semibold">Role Preview Switcher</div>
-              <div className="text-[11px] font-normal text-muted-foreground">
-                Frontend preview only — inspects menu and action visibility.
-              </div>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {(Object.keys(ROLE_PREVIEW_CONFIG) as PreviewRole[]).map((key) => {
-              const cfg = ROLE_PREVIEW_CONFIG[key];
-              const isSelected = key === role;
-              return (
-                <DropdownMenuItem
-                  key={key}
-                  onClick={() => setRole(key)}
-                  className="flex flex-col items-start gap-0.5 py-2"
-                >
-                  <div className="flex w-full items-center justify-between">
-                    <span className="text-xs font-medium">{cfg.label}</span>
-                    {isSelected ? (
-                      <Badge variant="default" className="h-4 px-1.5 text-[10px]">
-                        Active
-                      </Badge>
-                    ) : null}
-                  </div>
-                  <span className="line-clamp-2 text-[11px] text-muted-foreground">
-                    {cfg.summary}
-                  </span>
-                </DropdownMenuItem>
-              );
-            })}
+            <DropdownMenuGroup>
+              <DropdownMenuLabel className="space-y-0.5">
+                <div className="text-xs font-semibold">Role Preview Switcher</div>
+                <div className="text-[11px] font-normal text-muted-foreground">
+                  Frontend preview only — inspects menu and action visibility.
+                </div>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {(Object.keys(ROLE_PREVIEW_CONFIG) as PreviewRole[]).map((key) => {
+                const cfg = ROLE_PREVIEW_CONFIG[key];
+                const isSelected = key === role;
+                return (
+                  <DropdownMenuItem
+                    key={key}
+                    onClick={() => setRole(key)}
+                    className="flex flex-col items-start gap-0.5 py-2"
+                  >
+                    <div className="flex w-full items-center justify-between">
+                      <span className="text-xs font-medium">{cfg.label}</span>
+                      {isSelected ? (
+                        <Badge variant="default" className="h-4 px-1.5 text-[10px]">
+                          Active
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <span className="line-clamp-2 text-[11px] text-muted-foreground">
+                      {cfg.summary}
+                    </span>
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
 
@@ -252,26 +255,28 @@ export function AppHeader({
             }
           />
           <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuLabel>
-              <div className="text-xs font-semibold">{currentMember.name}</div>
-              <div className="text-[11px] font-normal text-muted-foreground">
-                {currentMember.email}
-              </div>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem render={<Link href={`/members/${currentMember.id}`} />}>
-              My Member Profile
-            </DropdownMenuItem>
-            <DropdownMenuItem render={<Link href="/projects/my-projects" />}>
-              My Assigned Projects
-            </DropdownMenuItem>
-            <DropdownMenuItem render={<Link href={`/performance/${currentMember.id}`} />}>
-              My Performance & KPI
-            </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem render={<Link href="/settings" />}>
-              Workspace Settings
-            </DropdownMenuItem>
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>
+                <div className="text-xs font-semibold">{currentMember.name}</div>
+                <div className="text-[11px] font-normal text-muted-foreground">
+                  {currentMember.email}
+                </div>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem render={<Link href={`/members/${currentMember.id}`} />}>
+                My Member Profile
+              </DropdownMenuItem>
+              <DropdownMenuItem render={<Link href="/projects/my-projects" />}>
+                My Assigned Projects
+              </DropdownMenuItem>
+              <DropdownMenuItem render={<Link href={`/performance/${currentMember.id}`} />}>
+                My Performance & KPI
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem render={<Link href="/settings" />}>
+                Workspace Settings
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

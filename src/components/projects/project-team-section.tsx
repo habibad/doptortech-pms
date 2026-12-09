@@ -8,6 +8,7 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -30,6 +31,7 @@ export function ProjectTeamSection({ project }: { project: Project }) {
   const { capabilities } = useRolePreview();
   const [primaryDevId, setPrimaryDevId] = useState(project.primaryDeveloperId);
   const [secondaryDevId, setSecondaryDevId] = useState(project.secondaryDeveloperId ?? "");
+  const [additionalDevIds, setAdditionalDevIds] = useState<string[]>(project.additionalDeveloperIds);
   const [salesMemberId, setSalesMemberId] = useState(project.salesMemberId);
   const [devDialogOpen, setDevDialogOpen] = useState(false);
 
@@ -38,7 +40,7 @@ export function ProjectTeamSection({ project }: { project: Project }) {
   const sm = getMemberById(project.salesManagerId);
   const primaryDev = getMemberById(primaryDevId);
   const secondaryDev = secondaryDevId ? getMemberById(secondaryDevId) : undefined;
-  const additionalDevs = project.additionalDeveloperIds
+  const additionalDevs = additionalDevIds
     .map((id) => getMemberById(id))
     .filter((m): m is NonNullable<typeof m> => Boolean(m));
   const salesMember = getMemberById(salesMemberId);
@@ -47,6 +49,12 @@ export function ProjectTeamSection({ project }: { project: Project }) {
   const salesStaff = AGENCY_MEMBERS.filter(
     (m) => m.previewRole === "SALES_MEMBER" || m.previewRole === "SALES_MANAGER",
   );
+
+  const toggleAdditionalDev = (id: string) => {
+    setAdditionalDevIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  };
 
   const handleSaveDevelopers = (e: React.FormEvent) => {
     e.preventDefault();
@@ -175,7 +183,7 @@ export function ProjectTeamSection({ project }: { project: Project }) {
                     }}
                   >
                     <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
+                      <SelectValue>{getMemberById(salesMemberId)?.name ?? salesMemberId}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {salesStaff.map((s) => (
@@ -206,7 +214,9 @@ export function ProjectTeamSection({ project }: { project: Project }) {
               <FieldLabel>Primary Developer</FieldLabel>
               <Select value={primaryDevId} onValueChange={(v) => v && setPrimaryDevId(v)}>
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue>
+                    {primaryDev ? `${primaryDev.name} (${primaryDev.designation})` : primaryDevId}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {developers.map((d) => (
@@ -221,7 +231,11 @@ export function ProjectTeamSection({ project }: { project: Project }) {
               <FieldLabel>Secondary Developer</FieldLabel>
               <Select value={secondaryDevId} onValueChange={(v) => setSecondaryDevId(v ?? "")}>
                 <SelectTrigger>
-                  <SelectValue placeholder="Optional secondary developer" />
+                  <SelectValue placeholder="Optional secondary developer">
+                    {secondaryDev
+                      ? `${secondaryDev.name} (${secondaryDev.designation})`
+                      : "Optional secondary developer"}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {developers.map((d) => (
@@ -231,6 +245,24 @@ export function ProjectTeamSection({ project }: { project: Project }) {
                   ))}
                 </SelectContent>
               </Select>
+            </Field>
+            <Field>
+              <FieldLabel>Additional Developers (Optional)</FieldLabel>
+              <div className="space-y-2 rounded-md border p-2.5">
+                {developers
+                  .filter((d) => d.id !== primaryDevId && d.id !== secondaryDevId)
+                  .map((d) => (
+                    <label key={d.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                      <Checkbox
+                        checked={additionalDevIds.includes(d.id)}
+                        onCheckedChange={() => toggleAdditionalDev(d.id)}
+                      />
+                      <span>
+                        {d.name} ({d.designation})
+                      </span>
+                    </label>
+                  ))}
+              </div>
             </Field>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setDevDialogOpen(false)}>

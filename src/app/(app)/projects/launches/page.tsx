@@ -89,6 +89,10 @@ function ProjectLaunchContent() {
       toast.error("Only Project Assigner or Admin / CEO can launch projects.");
       return;
     }
+    if (selectedDeal.status !== "Confirmed") {
+      toast.error("A project requires a Confirmed deal before launch.");
+      return;
+    }
     if (!projectTitle.trim() || !pmId || !smId) {
       toast.error("Project title, Project Manager, and Sales Manager are required.");
       return;
@@ -153,8 +157,12 @@ function ProjectLaunchContent() {
             </CardHeader>
             <CardContent className="space-y-3">
               <Select value={selectedDealId} onValueChange={(v) => v && handleDealChange(v)}>
-                <SelectTrigger>
-                  <SelectValue />
+                <SelectTrigger className="w-full">
+                  <SelectValue>
+                    {selectedDeal.dealCode} — {client?.companyName} (
+                    {formatCurrency(selectedDeal.confirmedBudget, selectedDeal.currency)}) [
+                    {selectedDeal.status}]
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {DEALS.map((deal) => (
@@ -249,8 +257,13 @@ function ProjectLaunchContent() {
             </CardHeader>
             <CardContent>
               <Select value={pmId} onValueChange={(v) => v && setPmId(v)}>
-                <SelectTrigger>
-                  <SelectValue />
+                <SelectTrigger className="w-full">
+                  <SelectValue>
+                    {(() => {
+                      const pm = projectManagers.find((m) => m.id === pmId);
+                      return pm ? `${pm.name} — ${pm.designation}` : "Select Project Manager";
+                    })()}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {projectManagers.map((pm) => (
@@ -270,8 +283,13 @@ function ProjectLaunchContent() {
             </CardHeader>
             <CardContent>
               <Select value={smId} onValueChange={(v) => v && setSmId(v)}>
-                <SelectTrigger>
-                  <SelectValue />
+                <SelectTrigger className="w-full">
+                  <SelectValue>
+                    {(() => {
+                      const sm = salesManagers.find((m) => m.id === smId);
+                      return sm ? `${sm.name} — ${sm.designation}` : "Select Sales Manager";
+                    })()}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {salesManagers.map((sm) => (
@@ -305,10 +323,16 @@ function ProjectLaunchContent() {
                 <span className="text-muted-foreground">Developer Assignment</span>
                 <span className="font-medium text-muted-foreground">Delegated to PM</span>
               </div>
+              {selectedDeal.status !== "Confirmed" ? (
+                <p className="rounded bg-amber-500/10 p-2 text-[11px] text-amber-700 dark:text-amber-300">
+                  Selected deal is already <strong>{selectedDeal.status}</strong>. Select a{" "}
+                  <strong>Confirmed</strong> deal (e.g., DEAL-2026-304) to launch a new project.
+                </p>
+              ) : null}
               <Button
                 type="submit"
                 className="w-full"
-                disabled={!capabilities.canLaunchProject}
+                disabled={!capabilities.canLaunchProject || selectedDeal.status !== "Confirmed"}
               >
                 <RocketIcon className="mr-1.5 size-4" />
                 Confirm &amp; Launch Project (Demo)

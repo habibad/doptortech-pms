@@ -147,7 +147,9 @@ export function QueryFormDialog({
               <FieldLabel>Client</FieldLabel>
               <Select value={clientId} onValueChange={(v) => v && setClientId(v)}>
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue>
+                    {AGENCY_CLIENTS.find((c) => c.id === clientId)?.companyName ?? clientId}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {AGENCY_CLIENTS.map((client) => (
@@ -222,7 +224,12 @@ export function QueryFormDialog({
               onValueChange={(v) => v && setAssignedSalesMemberId(v)}
             >
               <SelectTrigger>
-                <SelectValue placeholder="Unassigned" />
+                <SelectValue placeholder="Unassigned">
+                  {(() => {
+                    const m = salesMembers.find((item) => item.id === assignedSalesMemberId);
+                    return m ? `${m.name} (${m.designation})` : "Unassigned";
+                  })()}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {salesMembers.map((m) => (

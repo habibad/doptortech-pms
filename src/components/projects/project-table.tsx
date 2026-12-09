@@ -22,7 +22,7 @@ export function ProjectTable({ projects }: { projects: Project[] }) {
         <Link
           href={`/projects/${row.id}`}
           onClick={(e) => e.stopPropagation()}
-          className="font-mono text-xs font-semibold text-primary hover:underline"
+          className="whitespace-nowrap font-mono text-xs font-semibold text-primary hover:underline"
         >
           {row.projectCode}
         </Link>
@@ -33,9 +33,11 @@ export function ProjectTable({ projects }: { projects: Project[] }) {
       header: "Project & Client",
       sortValue: (row) => row.title,
       cell: (row) => (
-        <div className="min-w-[200px]">
-          <div className="font-medium text-foreground">{row.title}</div>
-          <div className="text-xs text-muted-foreground">
+        <div className="max-w-[210px]">
+          <div className="truncate font-medium text-foreground" title={row.title}>
+            {row.title}
+          </div>
+          <div className="truncate text-xs text-muted-foreground">
             {getClientById(row.clientId)?.companyName}
           </div>
         </div>
@@ -55,17 +57,17 @@ export function ProjectTable({ projects }: { projects: Project[] }) {
       ),
     },
     {
-      key: "pm",
-      header: "Project Mgr",
+      key: "managers",
+      header: "Managers (PM / SM)",
       cell: (row) => (
-        <span className="text-xs">{getMemberById(row.projectManagerId)?.name ?? "—"}</span>
-      ),
-    },
-    {
-      key: "sm",
-      header: "Sales Mgr",
-      cell: (row) => (
-        <span className="text-xs">{getMemberById(row.salesManagerId)?.name ?? "—"}</span>
+        <div className="whitespace-nowrap text-xs">
+          <div className="font-medium text-foreground">
+            PM: {getMemberById(row.projectManagerId)?.name ?? "—"}
+          </div>
+          <div className="text-muted-foreground">
+            SM: {getMemberById(row.salesManagerId)?.name ?? "—"}
+          </div>
+        </div>
       ),
     },
     {
@@ -77,7 +79,7 @@ export function ProjectTable({ projects }: { projects: Project[] }) {
           ? getMemberById(row.secondaryDeveloperId)?.name
           : undefined;
         return (
-          <div className="min-w-[160px] text-xs">
+          <div className="whitespace-nowrap text-xs">
             <div className="font-medium text-foreground">1° {primary}</div>
             <div className="text-muted-foreground">
               2° {secondary ?? "—"}
@@ -106,7 +108,7 @@ export function ProjectTable({ projects }: { projects: Project[] }) {
       header: "Progress",
       sortValue: (row) => row.progress,
       cell: (row) => (
-        <div className="w-24">
+        <div className="w-20">
           <ProgressIndicator value={row.progress} />
         </div>
       ),

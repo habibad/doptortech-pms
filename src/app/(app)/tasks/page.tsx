@@ -200,7 +200,11 @@ export default function TasksPage() {
         <SearchInput value={search} onChange={setSearch} placeholder="Search task code or title..." />
         <Select value={projectFilter} onValueChange={(v) => v && setProjectFilter(v)}>
           <SelectTrigger className="w-48">
-            <SelectValue placeholder="Project" />
+            <SelectValue placeholder="Project">
+              {projectFilter === "All"
+                ? "All Projects"
+                : getProjectById(projectFilter)?.projectCode ?? projectFilter}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="All">All Projects</SelectItem>

@@ -123,7 +123,11 @@ export default function SalesActivitiesPage() {
         <SearchInput value={search} onChange={setSearch} placeholder="Search subject, summary..." />
         <Select value={memberFilter} onValueChange={(v) => v && setMemberFilter(v)}>
           <SelectTrigger className="w-40">
-            <SelectValue placeholder="Sales Member" />
+            <SelectValue placeholder="Sales Member">
+              {memberFilter === "All"
+                ? "All Sales Staff"
+                : getMemberById(memberFilter)?.name ?? memberFilter}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="All">All Sales Staff</SelectItem>
@@ -136,7 +140,11 @@ export default function SalesActivitiesPage() {
         </Select>
         <Select value={clientFilter} onValueChange={(v) => v && setClientFilter(v)}>
           <SelectTrigger className="w-44">
-            <SelectValue placeholder="Client" />
+            <SelectValue placeholder="Client">
+              {clientFilter === "All"
+                ? "All Clients"
+                : getClientById(clientFilter)?.companyName ?? clientFilter}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="All">All Clients</SelectItem>
@@ -240,7 +248,7 @@ export default function SalesActivitiesPage() {
                 <FieldLabel>Client</FieldLabel>
                 <Select value={clientId} onValueChange={(v) => v && setClientId(v)}>
                   <SelectTrigger>
-                    <SelectValue />
+                    <SelectValue>{getClientById(clientId)?.companyName ?? clientId}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {AGENCY_CLIENTS.map((c) => (

@@ -151,7 +151,12 @@ export default function DeveloperUpdatesPage() {
               <FieldLabel>Project</FieldLabel>
               <Select value={projectId} onValueChange={(v) => v && setProjectId(v)}>
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue>
+                    {(() => {
+                      const p = getProjectById(projectId);
+                      return p ? `${p.projectCode} — ${p.title}` : projectId;
+                    })()}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {PROJECTS.map((p) => (

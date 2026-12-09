@@ -1,13 +1,17 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
+import { toast } from "sonner";
 import { ActivityFeed } from "@/components/dashboard/activity-feed";
 import { ProjectTeamSection } from "@/components/projects/project-team-section";
+import { useRolePreview } from "@/components/providers/role-preview-provider";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PriorityBadge } from "@/components/shared/priority-badge";
 import { ProgressIndicator } from "@/components/shared/progress-indicator";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -26,8 +30,21 @@ import {
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 export function ProjectTabs({ project }: { project: Project }) {
+  const { capabilities } = useRolePreview();
+  const [salesBriefVerified, setSalesBriefVerified] = useState(true);
+  const [clientDeliveryConfirmed, setClientDeliveryConfirmed] = useState(
+    project.status === "Delivered",
+  );
   const client = getClientById(project.clientId);
   const projectTasks = PROJECT_TASKS.filter((t) => t.projectId === project.id);
+  const totalTaskWeight = projectTasks.reduce((sum, t) => sum + t.weight, 0);
+  const weightedTaskProgress =
+    totalTaskWeight > 0
+      ? Math.round(
+          projectTasks.reduce((sum, t) => sum + t.weight * t.progress, 0) / totalTaskWeight,
+        )
+      : project.progress;
+  const completedTasksCount = projectTasks.filter((t) => t.status === "Approved / Completed").length;
   const projectMilestones = MILESTONES.filter((m) => m.projectId === project.id);
   const projectActivities = PROJECT_ACTIVITIES.filter((a) => a.projectId === project.id);
   const salesUpdates = SALES_UPDATES.filter((u) => u.projectId === project.id);
@@ -38,7 +55,7 @@ export function ProjectTabs({ project }: { project: Project }) {
 
   return (
     <Tabs defaultValue="overview" className="space-y-4">
-      <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
+      <TabsList className="!h-auto w-full flex-wrap justify-start gap-1 p-1">
         <TabsTrigger value="overview">Overview</TabsTrigger>
         <TabsTrigger value="team">Team</TabsTrigger>
         <TabsTrigger value="tasks">Tasks ({projectTasks.length})</TabsTrigger>
@@ -89,15 +106,65 @@ export function ProjectTabs({ project }: { project: Project }) {
               </div>
 
               <ProgressIndicator value={project.progress} label="Overall Execution Progress" />
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                <span>
+                  Task-weight calculation:{" "}
+                  <strong className="text-foreground">{weightedTaskProgress}%</strong> weighted
+                  across {totalTaskWeight} task weight pts ({completedTasksCount}/
+                  {projectTasks.length} tasks completed — task completion does not auto-mark
+                  Delivered)
+                </span>
+                <div className="flex items-center gap-2">
+                  <Badge variant={clientDeliveryConfirmed ? "default" : "outline"}>
+                    {clientDeliveryConfirmed
+                      ? "Client Delivery Confirmed"
+                      : "Client Delivery Pending Sign-off"}
+                  </Badge>
+                  {(capabilities.role === "ADMIN_CEO" || capabilities.role === "PROJECT_MANAGER") &&
+                  !clientDeliveryConfirmed ? (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      onClick={() => {
+                        setClientDeliveryConfirmed(true);
+                        toast.success("Separate Client Delivery Confirmation recorded (demo).");
+                      }}
+                    >
+                      Confirm Client Delivery
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
 
               <div className="rounded-lg border bg-muted/30 p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold">
-                    Initial Client Sales Brief (v{project.salesBrief.versionNumber})
-                  </span>
-                  <span className="text-[11px] text-muted-foreground">
-                    By {getMemberById(project.salesBrief.createdById)?.name}
-                  </span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold">
+                      Initial Client Sales Brief (v{project.salesBrief.versionNumber})
+                    </span>
+                    <Badge variant={salesBriefVerified ? "default" : "secondary"} className="text-[10px]">
+                      {salesBriefVerified
+                        ? "Sales Manager Verified · Dev Ready"
+                        : "Required Before Dev Starts"}
+                    </Badge>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-muted-foreground">
+                      By {getMemberById(project.salesBrief.createdById)?.name}
+                    </span>
+                    {capabilities.canAssignSalesMember ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        onClick={() => {
+                          setSalesBriefVerified((prev) => !prev);
+                          toast.success("Updated Initial Client Sales Brief review status (demo).");
+                        }}
+                      >
+                        {salesBriefVerified ? "Mark Needs Update" : "Verify Sales Brief"}
+                      </Button>
+                    ) : null}
+                  </div>
                 </div>
                 <p className="text-xs text-foreground">
                   <strong>Requirements:</strong> {project.salesBrief.clientRequirements}
@@ -383,7 +450,11 @@ export function ProjectTabs({ project }: { project: Project }) {
       </TabsContent>
 
       {/* 11. Scope History */}
-      <TabsContent value="scope">
+      <TabsContent value="scope" className="space-y-3">
+        <div className="rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          <strong>Scope Governance:</strong> Scope changes require explicit PM/Admin approval and
+          create a new scope version without silently modifying existing approved tasks.
+        </div>
         {project.scopeHistory.length === 0 ? (
           <EmptyState title="No scope change requests recorded" />
         ) : (

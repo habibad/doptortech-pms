@@ -1,6 +1,14 @@
 "use client";
 
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { ROLE_PREVIEW_CONFIG, type RoleCapability } from "@/config/navigation";
 import {
   APP_NOTIFICATIONS,
@@ -9,6 +17,39 @@ import {
   type AppNotification,
   type PreviewRole,
 } from "@/data";
+
+const ROLE_STORAGE_KEY = "doptortech_pms_preview_role";
+const roleListeners = new Set<() => void>();
+
+function subscribeRole(listener: () => void): () => void {
+  roleListeners.add(listener);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === ROLE_STORAGE_KEY) {
+      listener();
+    }
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    roleListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function getRoleSnapshot(): PreviewRole {
+  try {
+    const saved = window.localStorage.getItem(ROLE_STORAGE_KEY) as PreviewRole | null;
+    if (saved && saved in ROLE_PREVIEW_CONFIG) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return "ADMIN_CEO";
+}
+
+function getRoleServerSnapshot(): PreviewRole {
+  return "ADMIN_CEO";
+}
 
 interface RolePreviewContextValue {
   role: PreviewRole;
@@ -25,8 +66,19 @@ interface RolePreviewContextValue {
 const RolePreviewContext = createContext<RolePreviewContextValue | null>(null);
 
 export function RolePreviewProvider({ children }: { children: ReactNode }) {
-  const [role, setRole] = useState<PreviewRole>("ADMIN_CEO");
+  const role = useSyncExternalStore(subscribeRole, getRoleSnapshot, getRoleServerSnapshot);
   const [notifications, setNotifications] = useState<AppNotification[]>(APP_NOTIFICATIONS);
+
+  const setRole = useCallback((nextRole: PreviewRole) => {
+    try {
+      window.localStorage.setItem(ROLE_STORAGE_KEY, nextRole);
+    } catch {
+      // Ignore storage errors
+    }
+    for (const listener of roleListeners) {
+      listener();
+    }
+  }, []);
 
   const value = useMemo<RolePreviewContextValue>(() => {
     const capabilities = ROLE_PREVIEW_CONFIG[role];
@@ -51,7 +103,7 @@ export function RolePreviewProvider({ children }: { children: ReactNode }) {
       markAllNotificationsRead: () =>
         setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true }))),
     };
-  }, [role, notifications]);
+  }, [role, setRole, notifications]);
 
   return <RolePreviewContext.Provider value={value}>{children}</RolePreviewContext.Provider>;
 }

@@ -52,8 +52,10 @@ export default function MonthlyReportsPage() {
 
       <FilterToolbar>
         <Select value={selectedId} onValueChange={(v) => v && setSelectedId(v)}>
-          <SelectTrigger className="w-56">
-            <SelectValue />
+          <SelectTrigger className="w-64">
+            <SelectValue>
+              {report.periodName} (v{report.versionNumber} · {report.status})
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             {MONTHLY_REPORTS.map((r) => (

@@ -190,7 +190,12 @@ export default function HandoversPage() {
                 <FieldLabel>Project *</FieldLabel>
                 <Select value={projectId} onValueChange={(v) => v && setProjectId(v)}>
                   <SelectTrigger>
-                    <SelectValue />
+                    <SelectValue>
+                      {(() => {
+                        const p = getProjectById(projectId);
+                        return p ? `${p.projectCode} — ${p.title}` : projectId;
+                      })()}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {PROJECTS.map((p) => (
@@ -205,7 +210,7 @@ export default function HandoversPage() {
                 <FieldLabel>Incoming Sales Member *</FieldLabel>
                 <Select value={incomingId} onValueChange={(v) => v && setIncomingId(v)}>
                   <SelectTrigger>
-                    <SelectValue />
+                    <SelectValue>{getMemberById(incomingId)?.name ?? incomingId}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     {salesMembers.map((m) => (

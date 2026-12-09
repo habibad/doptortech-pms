@@ -13,7 +13,7 @@ export function AvatarStack({ members, max = 4, size = "sm" }: AvatarStackProps)
   const overflow = members.length - visible.length;
 
   return (
-    <div className="flex items-center -space-x-2">
+    <div className="flex items-center -space-x-1.5">
       {visible.map((member) => (
         <Tooltip key={member.id}>
           <TooltipTrigger

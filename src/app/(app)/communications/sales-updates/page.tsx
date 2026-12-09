@@ -10,6 +10,7 @@ import { UserAvatar } from "@/components/shared/user-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -39,6 +40,7 @@ export default function SalesUpdatesPage() {
   const [newReq, setNewReq] = useState("");
   const [pendingActions, setPendingActions] = useState("");
   const [nextDate, setNextDate] = useState("2026-12-12");
+  const [notifyTeam, setNotifyTeam] = useState(true);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,6 +48,9 @@ export default function SalesUpdatesPage() {
       toast.error("Client communication summary is required.");
       return;
     }
+    const prj = getProjectById(projectId);
+    const pmName = prj ? getMemberById(prj.projectManagerId)?.name : "PM";
+    const devName = prj ? getMemberById(prj.primaryDeveloperId)?.name : "Developer";
     const created: SalesUpdate = {
       id: `su-${Date.now()}`,
       projectId,
@@ -62,7 +67,11 @@ export default function SalesUpdatesPage() {
     setNewReq("");
     setPendingActions("");
     setOpen(false);
-    toast.success("Sales update posted in temporary demo state.");
+    toast.success(
+      notifyTeam
+        ? `Sales update posted & shared with PM (${pmName}) and Dev (${devName}) in demo state.`
+        : "Sales update posted in temporary demo state.",
+    );
   };
 
   return (
@@ -137,7 +146,12 @@ export default function SalesUpdatesPage() {
               <FieldLabel>Project</FieldLabel>
               <Select value={projectId} onValueChange={(v) => v && setProjectId(v)}>
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue>
+                    {(() => {
+                      const p = getProjectById(projectId);
+                      return p ? `${p.projectCode} — ${p.title}` : projectId;
+                    })()}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {PROJECTS.map((p) => (
@@ -169,6 +183,10 @@ export default function SalesUpdatesPage() {
                 <Input type="date" value={nextDate} onChange={(e) => setNextDate(e.target.value)} />
               </Field>
             </div>
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <Checkbox checked={notifyTeam} onCheckedChange={(v) => setNotifyTeam(Boolean(v))} />
+              <span>Notify Project Manager &amp; assigned Developers of new requirements</span>
+            </label>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                 Cancel

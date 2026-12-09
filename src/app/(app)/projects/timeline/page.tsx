@@ -38,7 +38,14 @@ export default function ProjectTimelinePage() {
       <FilterToolbar>
         <Select value={projectFilter} onValueChange={(v) => v && setProjectFilter(v)}>
           <SelectTrigger className="w-60">
-            <SelectValue placeholder="Filter by project" />
+            <SelectValue placeholder="Filter by project">
+              {projectFilter === "All"
+                ? "All Projects"
+                : (() => {
+                    const p = PROJECTS.find((item) => item.id === projectFilter);
+                    return p ? `${p.projectCode} — ${p.title}` : projectFilter;
+                  })()}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="All">All Projects</SelectItem>
