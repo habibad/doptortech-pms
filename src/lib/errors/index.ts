@@ -6,6 +6,7 @@ export {
   logServerError,
   NotFoundError,
   ServiceUnavailableError,
+  TooManyRequestsError,
   toSafeErrorPayload,
   UnauthorizedError,
   ValidationError,

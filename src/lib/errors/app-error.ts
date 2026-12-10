@@ -53,6 +53,18 @@ export class ConflictError extends AppError {
   }
 }
 
+export class TooManyRequestsError extends AppError {
+  readonly retryAfterSeconds?: number;
+
+  constructor(
+    message = "Too many attempts. Please try again later.",
+    retryAfterSeconds?: number,
+  ) {
+    super({ message, code: "RATE_LIMIT_EXCEEDED", statusCode: 429 });
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 export class ValidationError extends AppError {
   constructor(message = "Validation failed", details?: ApiErrorDetail[]) {
     super({ message, code: "VALIDATION_ERROR", statusCode: 422, details });

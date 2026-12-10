@@ -8,18 +8,31 @@ import {
   BellIcon,
   CheckCheckIcon,
   EyeIcon,
+  KeyRoundIcon,
+  LogOutIcon,
   MenuIcon,
   MoonIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   SearchIcon,
+  ShieldCheckIcon,
   SunIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Breadcrumbs } from "@/components/layout/breadcrumb";
+import { useAuthSession } from "@/components/providers/auth-session-provider";
 import { useRolePreview } from "@/components/providers/role-preview-provider";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,6 +43,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { ROLE_PREVIEW_CONFIG } from "@/config/navigation";
 import type { PreviewRole } from "@/data";
 import { formatDateTime } from "@/lib/utils";
@@ -47,6 +61,7 @@ export function AppHeader({
 }: AppHeaderProps) {
   const router = useRouter();
   const { theme, setTheme } = useTheme();
+  const authUser = useAuthSession();
   const {
     role,
     setRole,
@@ -58,6 +73,81 @@ export function AppHeader({
     markAllNotificationsRead,
   } = useRolePreview();
   const [quickSearch, setQuickSearch] = useState("");
+  const [signingOut, setSigningOut] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [changingPassword, setChangingPassword] = useState(false);
+
+  const displayName = authUser?.name ?? currentMember.name;
+  const displayEmail = authUser?.email ?? currentMember.email;
+  const displaySubtitle =
+    authUser?.designation ?? authUser?.roles[0] ?? currentMember.designation;
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      const response = await fetch("/api/auth/logout", {
+        method: "POST",
+      });
+      if (!response.ok) {
+        toast.error("Unable to sign out cleanly. Please try again.");
+        return;
+      }
+      toast.success("Signed out.");
+      router.replace("/login");
+      router.refresh();
+    } catch {
+      toast.error("Unable to sign out right now.");
+    } finally {
+      setSigningOut(false);
+    }
+  };
+
+  const handleChangePassword = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPasswordError(null);
+
+    if (newPassword !== confirmPassword) {
+      setPasswordError("New password and confirmation do not match.");
+      return;
+    }
+
+    setChangingPassword(true);
+    try {
+      const response = await fetch("/api/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+
+      const payload = (await response.json()) as {
+        success: boolean;
+        error?: { message?: string; details?: Array<{ message: string }> };
+      };
+
+      if (!response.ok || !payload.success) {
+        const detailMessage = payload.error?.details?.[0]?.message;
+        setPasswordError(detailMessage ?? payload.error?.message ?? "Failed to update password.");
+        return;
+      }
+
+      setChangePasswordOpen(false);
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      toast.success("Password updated. Please sign in again.");
+      router.replace("/login");
+      router.refresh();
+    } catch {
+      setPasswordError("Unable to change password right now.");
+    } finally {
+      setChangingPassword(false);
+    }
+  };
 
   const handleQuickSearchSubmit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -242,24 +332,30 @@ export function AppHeader({
           <DropdownMenuTrigger
             render={
               <Button variant="ghost" size="sm" className="gap-2 pl-1.5 pr-2">
-                <UserAvatar member={currentMember} size="sm" />
+                <UserAvatar name={displayName} size="sm" />
                 <span className="hidden text-left md:block">
-                  <span className="block text-xs font-medium leading-none">
-                    {currentMember.name}
-                  </span>
+                  <span className="block text-xs font-medium leading-none">{displayName}</span>
                   <span className="mt-0.5 block text-[10px] text-muted-foreground">
-                    {currentMember.designation}
+                    {displaySubtitle}
                   </span>
                 </span>
               </Button>
             }
           />
-          <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuContent align="end" className="w-60">
             <DropdownMenuGroup>
-              <DropdownMenuLabel>
-                <div className="text-xs font-semibold">{currentMember.name}</div>
-                <div className="text-[11px] font-normal text-muted-foreground">
-                  {currentMember.email}
+              <DropdownMenuLabel className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-semibold">{displayName}</span>
+                  {authUser ? (
+                    <Badge variant="secondary" className="h-4 gap-1 px-1.5 text-[10px]">
+                      <ShieldCheckIcon className="size-2.5 text-emerald-600" />
+                      Signed In
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="truncate text-[11px] font-normal text-muted-foreground">
+                  {displayEmail}
                 </div>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
@@ -276,10 +372,99 @@ export function AppHeader({
               <DropdownMenuItem render={<Link href="/settings" />}>
                 Workspace Settings
               </DropdownMenuItem>
+              {authUser ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onClick={() => setChangePasswordOpen(true)}>
+                    <KeyRoundIcon className="mr-2 size-3.5" />
+                    Change Password
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={signingOut}
+                    onClick={handleSignOut}
+                    className="text-destructive focus:text-destructive"
+                  >
+                    <LogOutIcon className="mr-2 size-3.5" />
+                    {signingOut ? "Signing out..." : "Sign Out"}
+                  </DropdownMenuItem>
+                </>
+              ) : null}
             </DropdownMenuGroup>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
+
+      {/* Change Password Dialog */}
+      <Dialog open={changePasswordOpen} onOpenChange={setChangePasswordOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Change Password</DialogTitle>
+            <DialogDescription>
+              Updating your password revokes all active sessions and requires signing in again.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleChangePassword} className="space-y-4">
+            {passwordError ? (
+              <div
+                role="alert"
+                className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                {passwordError}
+              </div>
+            ) : null}
+            <div className="space-y-2">
+              <Label htmlFor="header-current-password">Current password</Label>
+              <Input
+                id="header-current-password"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(event) => setCurrentPassword(event.target.value)}
+                disabled={changingPassword}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="header-new-password">New password</Label>
+              <Input
+                id="header-new-password"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Min 8 chars, upper, lower & number"
+                value={newPassword}
+                onChange={(event) => setNewPassword(event.target.value)}
+                disabled={changingPassword}
+                required
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="header-confirm-password">Confirm new password</Label>
+              <Input
+                id="header-confirm-password"
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(event) => setConfirmPassword(event.target.value)}
+                disabled={changingPassword}
+                required
+              />
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setChangePasswordOpen(false)}
+                disabled={changingPassword}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={changingPassword}>
+                {changingPassword ? "Updating..." : "Update Password"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </header>
   );
 }

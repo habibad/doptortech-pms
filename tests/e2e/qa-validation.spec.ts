@@ -1,11 +1,29 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  cleanupE2ETestUser,
+  createE2ETestUser,
+  signInViaUi,
+  type ProvisionedE2EUser,
+} from "./helpers/auth-test-helper";
 
 const SCREENSHOT_DIR = path.resolve(process.cwd(), "qa-screenshots");
+let qaUser: ProvisionedE2EUser;
 
-test.beforeAll(() => {
+test.beforeAll(async () => {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  qaUser = await createE2ETestUser("qa");
+});
+
+test.afterAll(async () => {
+  if (qaUser) {
+    await cleanupE2ETestUser(qaUser.userId);
+  }
+});
+
+test.beforeEach(async ({ page }) => {
+  await signInViaUi(page, qaUser);
 });
 
 async function assertNoHorizontalOverflow(page: Page, label: string) {
@@ -28,6 +46,7 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
   test("captures all 17 desktop screenshots and validates zero runtime/console errors & zero overflow", async ({
     page,
   }) => {
+    test.setTimeout(90_000);
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
     page.on("response", (res) => {

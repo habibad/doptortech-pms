@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { logServerError, toSafeErrorPayload } from "@/lib/errors";
+import { TooManyRequestsError, logServerError, toSafeErrorPayload } from "@/lib/errors";
 import { generateCorrelationId } from "@/lib/utils";
 import type { ApiErrorResponse, ApiSuccessResponse } from "@/types";
 
@@ -67,5 +67,9 @@ export function jsonError(
 ): NextResponse<ApiErrorResponse> {
   logServerError(error, context);
   const { statusCode, body } = createApiError(error, requestId);
-  return NextResponse.json(body, { status: statusCode });
+  const headers: HeadersInit = {};
+  if (error instanceof TooManyRequestsError && error.retryAfterSeconds !== undefined) {
+    headers["Retry-After"] = String(Math.max(1, Math.ceil(error.retryAfterSeconds)));
+  }
+  return NextResponse.json(body, { status: statusCode, headers });
 }

@@ -23,8 +23,103 @@ const serverEnvSchema = publicEnvSchema.extend({
   DATABASE_URL: z.string().trim().optional(),
 });
 
+const emptyToUndefined = (value: unknown) => {
+  if (typeof value === "string" && value.trim() === "") {
+    return undefined;
+  }
+  return value;
+};
+
+const optionalBoolStringSchema = z.preprocess(
+  emptyToUndefined,
+  z.enum(["true", "false"]).optional(),
+);
+
+const originListSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .transform((raw) =>
+      raw
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean),
+    )
+    .refine(
+      (origins) =>
+        origins.every((origin) => {
+          try {
+            const parsed = new URL(origin);
+            return parsed.protocol === "http:" || parsed.protocol === "https:";
+          } catch {
+            return false;
+          }
+        }),
+      "APP_ORIGIN entries must be valid http:// or https:// URLs.",
+    )
+    .optional(),
+);
+
+const authEnvSchema = z.object({
+  NODE_ENV: nodeEnvSchema,
+  AUTH_SESSION_TTL_HOURS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1).max(720).default(24),
+  ),
+  AUTH_RESET_TOKEN_TTL_MINUTES: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(5).max(120).default(30),
+  ),
+  AUTH_EXPOSE_DEV_RESET_TOKEN: z.preprocess(
+    emptyToUndefined,
+    z.enum(["true", "false"]).default("false"),
+  ),
+  AUTH_COOKIE_NAME: z.preprocess(
+    emptyToUndefined,
+    z
+      .string()
+      .trim()
+      .min(3)
+      .max(64)
+      .regex(/^[A-Za-z0-9_.-]+$/, "AUTH_COOKIE_NAME contains invalid characters.")
+      .optional(),
+  ),
+  AUTH_COOKIE_SECURE: optionalBoolStringSchema,
+  APP_ORIGIN: originListSchema,
+  AUTH_RATE_LIMIT_MAX_ATTEMPTS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1).max(50).default(5),
+  ),
+  AUTH_RATE_LIMIT_WINDOW_SECONDS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(60).max(86400).default(900),
+  ),
+  AUTH_RATE_LIMIT_LOCKOUT_SECONDS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(60).max(86400).default(900),
+  ),
+  AUTH_RATE_LIMIT_SECRET: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().min(16, "AUTH_RATE_LIMIT_SECRET must be at least 16 characters.").optional(),
+  ),
+});
+
 export type PublicEnv = z.infer<typeof publicEnvSchema>;
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
+
+export interface AuthEnv {
+  nodeEnv: "development" | "test" | "production";
+  sessionTtlHours: number;
+  resetTokenTtlMinutes: number;
+  exposeDevResetToken: boolean;
+  cookieName: string;
+  cookieSecure: boolean;
+  allowedOrigins: string[];
+  rateLimitMaxAttempts: number;
+  rateLimitWindowSeconds: number;
+  rateLimitLockoutSeconds: number;
+  rateLimitSecret?: string;
+}
 
 function formatZodIssues(error: z.ZodError): string {
   return error.issues
@@ -124,4 +219,55 @@ export function validateEnv(options: { requireDatabase?: boolean } = {}): Server
   }
 
   return env;
+}
+
+/**
+ * Validates and returns Stage A authentication and session security configuration.
+ * Never exposes secrets; keeps AUTH_EXPOSE_DEV_RESET_TOKEN strictly disabled in production.
+ */
+export function getAuthEnv(): AuthEnv {
+  const parsed = authEnvSchema.safeParse({
+    NODE_ENV: process.env.NODE_ENV,
+    AUTH_SESSION_TTL_HOURS: process.env.AUTH_SESSION_TTL_HOURS,
+    AUTH_RESET_TOKEN_TTL_MINUTES: process.env.AUTH_RESET_TOKEN_TTL_MINUTES,
+    AUTH_EXPOSE_DEV_RESET_TOKEN: process.env.AUTH_EXPOSE_DEV_RESET_TOKEN,
+    AUTH_COOKIE_NAME: process.env.AUTH_COOKIE_NAME,
+    AUTH_COOKIE_SECURE: process.env.AUTH_COOKIE_SECURE,
+    APP_ORIGIN: process.env.APP_ORIGIN,
+    AUTH_RATE_LIMIT_MAX_ATTEMPTS: process.env.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+    AUTH_RATE_LIMIT_WINDOW_SECONDS: process.env.AUTH_RATE_LIMIT_WINDOW_SECONDS,
+    AUTH_RATE_LIMIT_LOCKOUT_SECONDS: process.env.AUTH_RATE_LIMIT_LOCKOUT_SECONDS,
+    AUTH_RATE_LIMIT_SECRET: process.env.AUTH_RATE_LIMIT_SECRET,
+  });
+
+  if (!parsed.success) {
+    throw new Error(`Invalid auth environment configuration: ${formatZodIssues(parsed.error)}`);
+  }
+
+  const data = parsed.data;
+  const isProd = data.NODE_ENV === "production";
+  const cookieSecure =
+    data.AUTH_COOKIE_SECURE !== undefined ? data.AUTH_COOKIE_SECURE === "true" : isProd;
+  const cookieName =
+    data.AUTH_COOKIE_NAME ??
+    (isProd && cookieSecure ? "__Host-doptortech_session" : "doptortech_session");
+
+  // Enforce strict runtime block so dev reset token exposure is impossible in production.
+  const exposeDevResetToken = !isProd && data.AUTH_EXPOSE_DEV_RESET_TOKEN === "true";
+
+  const allowedOrigins = (data.APP_ORIGIN ?? []).map((url) => new URL(url).origin);
+
+  return {
+    nodeEnv: data.NODE_ENV,
+    sessionTtlHours: data.AUTH_SESSION_TTL_HOURS,
+    resetTokenTtlMinutes: data.AUTH_RESET_TOKEN_TTL_MINUTES,
+    exposeDevResetToken,
+    cookieName,
+    cookieSecure,
+    allowedOrigins,
+    rateLimitMaxAttempts: data.AUTH_RATE_LIMIT_MAX_ATTEMPTS,
+    rateLimitWindowSeconds: data.AUTH_RATE_LIMIT_WINDOW_SECONDS,
+    rateLimitLockoutSeconds: data.AUTH_RATE_LIMIT_LOCKOUT_SECONDS,
+    rateLimitSecret: data.AUTH_RATE_LIMIT_SECRET,
+  };
 }

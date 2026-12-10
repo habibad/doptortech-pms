@@ -1,0 +1,114 @@
+import "server-only";
+import type { Prisma, PrismaClient } from "@/generated/prisma/client";
+
+export type SecurityAuditAction =
+  | "AUTH_LOGIN_SUCCESS"
+  | "AUTH_LOGIN_FAILED"
+  | "AUTH_LOGOUT"
+  | "AUTH_PASSWORD_CHANGED"
+  | "AUTH_PASSWORD_RESET_REQUESTED"
+  | "AUTH_PASSWORD_RESET_COMPLETED"
+  | "AUTH_SESSION_REVOKED"
+  | "AUTH_ADMIN_PROVISIONED";
+
+export const ZERO_AUDIT_ENTITY_ID = "00000000-0000-0000-0000-000000000000";
+
+const SENSITIVE_KEY_PATTERNS = [
+  "password",
+  "passwordhash",
+  "token",
+  "tokenhash",
+  "cookie",
+  "authorization",
+  "secret",
+  "resettoken",
+  "sessiontoken",
+  "rawtoken",
+];
+
+function isSensitiveKey(key: string): boolean {
+  const normalized = key.toLowerCase().replace(/[_-]/g, "");
+  return SENSITIVE_KEY_PATTERNS.some((pattern) => normalized.includes(pattern));
+}
+
+/**
+ * Recursively redacts sensitive credential, token, cookie, and secret keys from audit payloads.
+ */
+export function redactAuditMetadata(value: unknown, depth = 0): Prisma.InputJsonValue | null | undefined {
+  if (value === undefined || depth > 6) {
+    return undefined;
+  }
+  if (value === null) {
+    return null;
+  }
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return value;
+  }
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+  if (Array.isArray(value)) {
+    const items: Array<Prisma.InputJsonValue | null> = [];
+    for (const item of value) {
+      const sanitized = redactAuditMetadata(item, depth + 1);
+      if (sanitized !== undefined) {
+        items.push(sanitized);
+      }
+    }
+    return items;
+  }
+  if (typeof value === "object") {
+    const record: { [key: string]: Prisma.InputJsonValue | null } = {};
+    for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+      if (isSensitiveKey(key)) {
+        record[key] = "[REDACTED]";
+        continue;
+      }
+      const sanitized = redactAuditMetadata(entry, depth + 1);
+      if (sanitized !== undefined) {
+        record[key] = sanitized;
+      }
+    }
+    return record;
+  }
+  return String(value);
+}
+
+export type DbClientLike = PrismaClient | Prisma.TransactionClient;
+
+export interface SecurityAuditInput {
+  actorId?: string | null;
+  entityType: string;
+  entityId: string;
+  action: SecurityAuditAction;
+  ipAddress?: string | null;
+  oldValues?: Record<string, unknown>;
+  newValues?: Record<string, unknown>;
+}
+
+/**
+ * Persists a sanitized security audit record inside `audit_logs`.
+ */
+export async function writeSecurityAuditLog(
+  db: DbClientLike,
+  input: SecurityAuditInput,
+): Promise<void> {
+  const sanitizedOld = input.oldValues
+    ? (redactAuditMetadata(input.oldValues) as Prisma.InputJsonObject | undefined)
+    : undefined;
+  const sanitizedNew = input.newValues
+    ? (redactAuditMetadata(input.newValues) as Prisma.InputJsonObject | undefined)
+    : undefined;
+
+  await db.auditLog.create({
+    data: {
+      actorId: input.actorId ?? null,
+      entityType: input.entityType.slice(0, 80),
+      entityId: input.entityId,
+      action: input.action,
+      ipAddress: input.ipAddress ? input.ipAddress.slice(0, 64) : null,
+      ...(sanitizedOld !== undefined ? { oldValues: sanitizedOld } : {}),
+      ...(sanitizedNew !== undefined ? { newValues: sanitizedNew } : {}),
+    },
+  });
+}
