@@ -2,15 +2,16 @@ import { connection } from "next/server";
 import { jsonError, jsonSuccess } from "@/lib/api-response";
 import { getPrisma } from "@/lib/prisma";
 import { getCurrentAuthenticatedUser, withNoStoreHeaders } from "@/server/auth";
+import { resolveAuthorizationContext } from "@/server/security";
 
 export async function GET() {
   await connection();
 
   try {
     const prisma = getPrisma();
-    const user = await getCurrentAuthenticatedUser(prisma);
+    const sessionUser = await getCurrentAuthenticatedUser(prisma);
 
-    if (!user) {
+    if (!sessionUser) {
       return withNoStoreHeaders(
         jsonSuccess({
           authenticated: false,
@@ -18,6 +19,8 @@ export async function GET() {
         }),
       );
     }
+
+    const user = await resolveAuthorizationContext(prisma, sessionUser);
 
     return withNoStoreHeaders(
       jsonSuccess({

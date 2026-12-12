@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { getAuthEnv } from "@/lib/env";
 import { ForbiddenError } from "@/lib/errors";
 import { redactAuditMetadata } from "@/server/auth/audit";
-import { assertValidMutationOrigin } from "@/server/auth/origin";
+import { buildSessionCookieOptions } from "@/server/auth/cookies";
+import { assertValidMutationOrigin, extractClientIp } from "@/server/auth/origin";
 import {
   createRateLimitBucketKey,
   generateOpaqueToken,
@@ -55,10 +56,12 @@ describe("token crypto, redaction, auth env, and origin CSRF protection", () => 
     expect((cleaned.nested as Record<string, unknown>).safeField).toBe("kept");
   });
 
-  it("never exposes dev reset tokens or insecure cookies by default in production", () => {
+  it("never exposes dev reset tokens or insecure cookies by default in production and enforces mandatory prod secrets", () => {
     process.env = {
       ...originalEnv,
       NODE_ENV: "production",
+      APP_ORIGIN: "https://pms.doptortech.com",
+      AUTH_RATE_LIMIT_SECRET: "a".repeat(48),
       AUTH_EXPOSE_DEV_RESET_TOKEN: "true",
     };
     delete process.env.AUTH_COOKIE_NAME;
@@ -68,6 +71,66 @@ describe("token crypto, redaction, auth env, and origin CSRF protection", () => 
     expect(authEnv.exposeDevResetToken).toBe(false);
     expect(authEnv.cookieSecure).toBe(true);
     expect(authEnv.cookieName).toBe("__Host-doptortech_session");
+    expect(authEnv.trustProxy).toBe(false);
+
+    // Missing APP_ORIGIN in production throws
+    process.env.APP_ORIGIN = "";
+    expect(() => getAuthEnv()).toThrow(/APP_ORIGIN/);
+    process.env.APP_ORIGIN = "https://pms.doptortech.com";
+
+    // Missing or short AUTH_RATE_LIMIT_SECRET in production throws
+    process.env.AUTH_RATE_LIMIT_SECRET = "too-short-secret";
+    expect(() => getAuthEnv()).toThrow(/AUTH_RATE_LIMIT_SECRET/);
+    delete process.env.AUTH_RATE_LIMIT_SECRET;
+    expect(() => getAuthEnv()).toThrow(/AUTH_RATE_LIMIT_SECRET/);
+
+    // __Host- cookie with AUTH_COOKIE_SECURE=false throws (both in env & cookie options)
+    process.env = {
+      ...originalEnv,
+      NODE_ENV: "development",
+      AUTH_COOKIE_NAME: "__Host-bad",
+      AUTH_COOKIE_SECURE: "false",
+    };
+    expect(() => getAuthEnv()).toThrow(/__Host-/);
+    expect(() => buildSessionCookieOptions()).toThrow(/__Host-/);
+  });
+
+  it("ignores forged forwarding headers when AUTH_TRUST_PROXY=false and extracts rightmost hop when enabled", () => {
+    process.env = {
+      ...originalEnv,
+      NODE_ENV: "production",
+      APP_ORIGIN: "https://pms.doptortech.com",
+      AUTH_RATE_LIMIT_SECRET: "b".repeat(48),
+      AUTH_TRUST_PROXY: "false",
+    };
+
+    const spoofedReq = new Request("https://pms.doptortech.com/api/auth/login", {
+      method: "POST",
+      headers: {
+        "x-forwarded-for": "1.2.3.4, 5.6.7.8",
+        "x-real-ip": "9.9.9.9",
+      },
+    });
+    expect(extractClientIp(spoofedReq)).toBe("untrusted-proxy-peer");
+
+    process.env.AUTH_TRUST_PROXY = "true";
+    process.env.AUTH_TRUSTED_PROXY_HOPS = "1";
+    const proxiedReq = new Request("https://pms.doptortech.com/api/auth/login", {
+      method: "POST",
+      headers: {
+        "x-forwarded-for": "198.51.100.99, 203.0.113.45",
+      },
+    });
+    expect(extractClientIp(proxiedReq)).toBe("203.0.113.45");
+
+    process.env.AUTH_TRUSTED_PROXY_HOPS = "2";
+    const multiHopReq = new Request("https://pms.doptortech.com/api/auth/login", {
+      method: "POST",
+      headers: {
+        "x-forwarded-for": "198.51.100.99, 203.0.113.45, 10.0.0.1",
+      },
+    });
+    expect(extractClientIp(multiHopReq)).toBe("203.0.113.45");
   });
 
   it("accepts valid same-origin requests and blocks invalid, null, or cross-site origins", () => {
@@ -75,6 +138,7 @@ describe("token crypto, redaction, auth env, and origin CSRF protection", () => 
       ...originalEnv,
       NODE_ENV: "production",
       APP_ORIGIN: "https://pms.doptortech.com",
+      AUTH_RATE_LIMIT_SECRET: "c".repeat(48),
     };
 
     const validReq = new Request("https://pms.doptortech.com/api/auth/login", {

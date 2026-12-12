@@ -6,7 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { CheckCircle2Icon, RocketIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 import { PageContainer } from "@/components/layout/page-container";
-import { useRolePreview } from "@/components/providers/role-preview-provider";
+import { useEffectiveCapabilities } from "@/hooks/use-effective-capabilities";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
@@ -37,7 +37,7 @@ const ALL_SERVICES = [
 
 function ProjectLaunchContent() {
   const searchParams = useSearchParams();
-  const { capabilities } = useRolePreview();
+  const capabilities = useEffectiveCapabilities();
 
   const confirmedDeals = DEALS.filter((d) => d.status === "Confirmed");
   const defaultDeal =

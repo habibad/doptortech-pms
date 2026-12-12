@@ -5,7 +5,7 @@ import { use, useState } from "react";
 import { ArrowLeftIcon, CheckCircle2Icon, ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 import { PageContainer } from "@/components/layout/page-container";
-import { useRolePreview } from "@/components/providers/role-preview-provider";
+import { useEffectiveCapabilities } from "@/hooks/use-effective-capabilities";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -31,7 +31,7 @@ export default function CancellationDetailPage({
 }) {
   const { id } = use(params);
   const cancellation = getCancellationById(id);
-  const { capabilities } = useRolePreview();
+  const capabilities = useEffectiveCapabilities();
 
   const [allocations, setAllocations] = useState<ResponsibilityAllocationItem[]>(
     cancellation?.allocations ?? [],

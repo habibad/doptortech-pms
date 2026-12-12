@@ -1,9 +1,12 @@
 import type { PreviewRole } from "@/data";
+import { PERMISSION_CODES, type PermissionCode } from "@/modules/auth";
 
 export interface NavItem {
   title: string;
   href: string;
   roles?: PreviewRole[];
+  requiredPermission?: PermissionCode;
+  requiredAnyPermissions?: readonly PermissionCode[];
 }
 
 export interface NavGroup {
@@ -176,26 +179,31 @@ export const SIDEBAR_NAVIGATION: NavGroup[] = [
         title: "Client Queries",
         href: "/sales/queries",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "SALES_MANAGER", "SALES_MEMBER"],
+        requiredPermission: PERMISSION_CODES.QUERIES_READ,
       },
       {
         title: "Clients",
         href: "/clients",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "SALES_MANAGER", "SALES_MEMBER"],
+        requiredPermission: PERMISSION_CODES.PROJECTS_READ_ALL,
       },
       {
         title: "Sales Activities",
         href: "/sales/activities",
         roles: ["ADMIN_CEO", "SALES_MANAGER", "SALES_MEMBER"],
+        requiredPermission: PERMISSION_CODES.QUERIES_CREATE,
       },
       {
         title: "Proposals",
         href: "/sales/proposals",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "SALES_MANAGER", "SALES_MEMBER"],
+        requiredPermission: PERMISSION_CODES.QUERIES_READ,
       },
       {
         title: "Deals",
         href: "/sales/deals",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "SALES_MANAGER", "SALES_MEMBER"],
+        requiredPermission: PERMISSION_CODES.QUERIES_READ,
       },
     ],
   },
@@ -204,11 +212,17 @@ export const SIDEBAR_NAVIGATION: NavGroup[] = [
     label: "Project Management",
     iconName: "FolderKanban",
     items: [
-      { title: "All Projects", href: "/projects", roles: ALL_ROLES },
+      {
+        title: "All Projects",
+        href: "/projects",
+        roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "SALES_MANAGER", "SALES_MEMBER"],
+        requiredPermission: PERMISSION_CODES.PROJECTS_READ_ALL,
+      },
       {
         title: "Project Launches",
         href: "/projects/launches",
-        roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "SALES_MANAGER"],
+        roles: ["ADMIN_CEO", "PROJECT_ASSIGNER"],
+        requiredPermission: PERMISSION_CODES.PROJECTS_LAUNCH,
       },
       { title: "My Assigned Projects", href: "/projects/my-projects", roles: ALL_ROLES },
       { title: "Project Activity Timeline", href: "/projects/timeline", roles: ALL_ROLES },
@@ -224,12 +238,22 @@ export const SIDEBAR_NAVIGATION: NavGroup[] = [
         title: "Milestones",
         href: "/milestones",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "SALES_MANAGER", "DEVELOPER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.TASKS_MANAGE,
+          PERMISSION_CODES.PROJECTS_READ_ALL,
+          PERMISSION_CODES.DELIVERABLES_SUBMIT,
+        ],
       },
       { title: "Task Calendar", href: "/tasks/calendar", roles: ALL_ROLES },
       {
         title: "Deliverables & Reviews",
         href: "/deliverables",
         roles: ["ADMIN_CEO", "PROJECT_MANAGER", "SALES_MANAGER", "SALES_MEMBER", "DEVELOPER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.DELIVERABLES_SUBMIT,
+          PERMISSION_CODES.DELIVERABLES_REVIEW,
+          PERMISSION_CODES.PROJECTS_READ_ALL,
+        ],
       },
     ],
   },
@@ -242,16 +266,34 @@ export const SIDEBAR_NAVIGATION: NavGroup[] = [
         title: "Teams",
         href: "/teams",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "SALES_MANAGER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.SYSTEM_MANAGE,
+          PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+          PERMISSION_CODES.PROJECTS_ASSIGN_DEVELOPERS,
+          PERMISSION_CODES.PROJECTS_ASSIGN_SALES_MEMBER,
+        ],
       },
       {
         title: "Members",
         href: "/members",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "SALES_MANAGER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.SYSTEM_MANAGE,
+          PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+          PERMISSION_CODES.PROJECTS_ASSIGN_DEVELOPERS,
+          PERMISSION_CODES.PROJECTS_ASSIGN_SALES_MEMBER,
+        ],
       },
       {
         title: "Assignment Overview",
         href: "/assignments",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "SALES_MANAGER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.SYSTEM_MANAGE,
+          PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+          PERMISSION_CODES.PROJECTS_ASSIGN_DEVELOPERS,
+          PERMISSION_CODES.PROJECTS_ASSIGN_SALES_MEMBER,
+        ],
       },
     ],
   },
@@ -264,21 +306,38 @@ export const SIDEBAR_NAVIGATION: NavGroup[] = [
         title: "Client Interactions",
         href: "/communications",
         roles: ["ADMIN_CEO", "PROJECT_MANAGER", "SALES_MANAGER", "SALES_MEMBER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.QUERIES_CREATE,
+          PERMISSION_CODES.HANDOVERS_SUBMIT,
+          PERMISSION_CODES.TASKS_MANAGE,
+          PERMISSION_CODES.PROJECTS_ASSIGN_SALES_MEMBER,
+        ],
       },
       {
         title: "Sales Updates",
         href: "/communications/sales-updates",
         roles: ["ADMIN_CEO", "PROJECT_MANAGER", "SALES_MANAGER", "SALES_MEMBER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.QUERIES_CREATE,
+          PERMISSION_CODES.HANDOVERS_SUBMIT,
+          PERMISSION_CODES.TASKS_MANAGE,
+        ],
       },
       {
         title: "Developer Updates",
         href: "/communications/developer-updates",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "DEVELOPER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.DELIVERABLES_SUBMIT,
+          PERMISSION_CODES.TASKS_MANAGE,
+          PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+        ],
       },
       {
         title: "Shift Handovers",
         href: "/handovers",
         roles: ["ADMIN_CEO", "SALES_MANAGER", "SALES_MEMBER"],
+        requiredPermission: PERMISSION_CODES.HANDOVERS_SUBMIT,
       },
     ],
   },
@@ -301,16 +360,29 @@ export const SIDEBAR_NAVIGATION: NavGroup[] = [
         title: "Cancellations",
         href: "/cancellations",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "SALES_MANAGER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.CANCELLATIONS_APPROVE,
+          PERMISSION_CODES.REFUNDS_PROCESS,
+          PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+          PERMISSION_CODES.PROJECTS_LAUNCH,
+          PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
+        ],
       },
       {
         title: "Responsibility Allocation",
         href: "/cancellations/allocations",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.CANCELLATIONS_APPROVE,
+          PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+          PERMISSION_CODES.PROJECTS_LAUNCH,
+        ],
       },
       {
         title: "Refund Tracking",
         href: "/refunds",
         roles: ["ADMIN_CEO", "SALES_MANAGER"],
+        requiredPermission: PERMISSION_CODES.REFUNDS_PROCESS,
       },
     ],
   },
@@ -323,21 +395,41 @@ export const SIDEBAR_NAVIGATION: NavGroup[] = [
         title: "Monthly Reports",
         href: "/reports/monthly",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER", "SALES_MANAGER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.REPORTS_PUBLISH,
+          PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+          PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+          PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
+        ],
       },
       {
         title: "Sales Reports",
         href: "/reports/sales",
         roles: ["ADMIN_CEO", "SALES_MANAGER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.REPORTS_PUBLISH,
+          PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
+        ],
       },
       {
         title: "Project Reports",
         href: "/reports/projects",
         roles: ["ADMIN_CEO", "PROJECT_ASSIGNER", "PROJECT_MANAGER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.REPORTS_PUBLISH,
+          PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+          PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+        ],
       },
       {
         title: "Employee Reports",
         href: "/reports/employees",
         roles: ["ADMIN_CEO", "PROJECT_MANAGER", "SALES_MANAGER"],
+        requiredAnyPermissions: [
+          PERMISSION_CODES.REPORTS_PUBLISH,
+          PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+          PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
+        ],
       },
     ],
   },
@@ -347,10 +439,30 @@ export const SIDEBAR_NAVIGATION: NavGroup[] = [
     iconName: "Settings",
     items: [
       { title: "Notifications", href: "/notifications", roles: ALL_ROLES },
-      { title: "Audit Logs", href: "/audit-logs", roles: ["ADMIN_CEO"] },
-      { title: "User Management", href: "/settings/users", roles: ["ADMIN_CEO"] },
-      { title: "Roles & Permissions", href: "/settings/roles", roles: ["ADMIN_CEO"] },
-      { title: "Settings", href: "/settings", roles: ["ADMIN_CEO"] },
+      {
+        title: "Audit Logs",
+        href: "/audit-logs",
+        roles: ["ADMIN_CEO"],
+        requiredPermission: PERMISSION_CODES.AUDIT_READ,
+      },
+      {
+        title: "User Management",
+        href: "/settings/users",
+        roles: ["ADMIN_CEO"],
+        requiredPermission: PERMISSION_CODES.SYSTEM_MANAGE,
+      },
+      {
+        title: "Roles & Permissions",
+        href: "/settings/roles",
+        roles: ["ADMIN_CEO"],
+        requiredPermission: PERMISSION_CODES.SYSTEM_MANAGE,
+      },
+      {
+        title: "Settings",
+        href: "/settings",
+        roles: ["ADMIN_CEO"],
+        requiredPermission: PERMISSION_CODES.SYSTEM_MANAGE,
+      },
     ],
   },
 ];

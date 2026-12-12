@@ -102,6 +102,14 @@ const authEnvSchema = z.object({
     emptyToUndefined,
     z.string().trim().min(16, "AUTH_RATE_LIMIT_SECRET must be at least 16 characters.").optional(),
   ),
+  AUTH_TRUST_PROXY: z.preprocess(
+    emptyToUndefined,
+    z.enum(["true", "false"]).default("false"),
+  ),
+  AUTH_TRUSTED_PROXY_HOPS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1).max(5).default(1),
+  ),
 });
 
 export type PublicEnv = z.infer<typeof publicEnvSchema>;
@@ -119,6 +127,8 @@ export interface AuthEnv {
   rateLimitWindowSeconds: number;
   rateLimitLockoutSeconds: number;
   rateLimitSecret?: string;
+  trustProxy: boolean;
+  trustedProxyHops: number;
 }
 
 function formatZodIssues(error: z.ZodError): string {
@@ -238,6 +248,8 @@ export function getAuthEnv(): AuthEnv {
     AUTH_RATE_LIMIT_WINDOW_SECONDS: process.env.AUTH_RATE_LIMIT_WINDOW_SECONDS,
     AUTH_RATE_LIMIT_LOCKOUT_SECONDS: process.env.AUTH_RATE_LIMIT_LOCKOUT_SECONDS,
     AUTH_RATE_LIMIT_SECRET: process.env.AUTH_RATE_LIMIT_SECRET,
+    AUTH_TRUST_PROXY: process.env.AUTH_TRUST_PROXY,
+    AUTH_TRUSTED_PROXY_HOPS: process.env.AUTH_TRUSTED_PROXY_HOPS,
   });
 
   if (!parsed.success) {
@@ -252,10 +264,28 @@ export function getAuthEnv(): AuthEnv {
     data.AUTH_COOKIE_NAME ??
     (isProd && cookieSecure ? "__Host-doptortech_session" : "doptortech_session");
 
+  if (cookieName.startsWith("__Host-") && !cookieSecure) {
+    throw new Error(
+      "Invalid auth environment configuration: __Host- session cookies require AUTH_COOKIE_SECURE=true.",
+    );
+  }
+
   // Enforce strict runtime block so dev reset token exposure is impossible in production.
   const exposeDevResetToken = !isProd && data.AUTH_EXPOSE_DEV_RESET_TOKEN === "true";
 
   const allowedOrigins = (data.APP_ORIGIN ?? []).map((url) => new URL(url).origin);
+
+  if (isProd && allowedOrigins.length === 0) {
+    throw new Error(
+      "Invalid auth environment configuration: APP_ORIGIN is required when NODE_ENV=production.",
+    );
+  }
+
+  if (isProd && (!data.AUTH_RATE_LIMIT_SECRET || data.AUTH_RATE_LIMIT_SECRET.length < 32)) {
+    throw new Error(
+      "Invalid auth environment configuration: AUTH_RATE_LIMIT_SECRET (minimum 32 characters) is required when NODE_ENV=production.",
+    );
+  }
 
   return {
     nodeEnv: data.NODE_ENV,
@@ -269,5 +299,7 @@ export function getAuthEnv(): AuthEnv {
     rateLimitWindowSeconds: data.AUTH_RATE_LIMIT_WINDOW_SECONDS,
     rateLimitLockoutSeconds: data.AUTH_RATE_LIMIT_LOCKOUT_SECONDS,
     rateLimitSecret: data.AUTH_RATE_LIMIT_SECRET,
+    trustProxy: data.AUTH_TRUST_PROXY === "true",
+    trustedProxyHops: data.AUTH_TRUSTED_PROXY_HOPS,
   };
 }

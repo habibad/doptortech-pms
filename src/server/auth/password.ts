@@ -18,6 +18,7 @@ const MAX_PARALLELISM = 16;
 const MIN_SALT_BYTES = 16;
 const MIN_TAG_BYTES = 16;
 const MAX_TAG_BYTES = 64;
+export const MAX_PASSWORD_BYTES = 1024;
 
 export interface PasswordHashParams {
   memoryKiB?: number;
@@ -150,6 +151,10 @@ export async function hashPassword(
     throw new Error("Password must be a non-empty string.");
   }
 
+  if (Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES) {
+    throw new Error(`Password must not exceed ${MAX_PASSWORD_BYTES} bytes.`);
+  }
+
   const memory = params.memoryKiB ?? DEFAULT_MEMORY_KIB;
   const passes = params.passes ?? DEFAULT_PASSES;
   const parallelism = params.parallelism ?? DEFAULT_PARALLELISM;
@@ -186,7 +191,12 @@ export async function hashPassword(
  * Malformed, empty, sentinel (e.g. LOCKED_NO_LOGIN_SET), or unsupported hashes safely return false.
  */
 export async function verifyPassword(password: string, storedHash: string): Promise<boolean> {
-  if (typeof password !== "string" || password.length === 0 || typeof storedHash !== "string") {
+  if (
+    typeof password !== "string" ||
+    password.length === 0 ||
+    Buffer.byteLength(password, "utf8") > MAX_PASSWORD_BYTES ||
+    typeof storedHash !== "string"
+  ) {
     return false;
   }
 

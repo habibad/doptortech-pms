@@ -30,7 +30,13 @@ function getRateLimitHmacSecret(): string {
     return authEnv.rateLimitSecret;
   }
 
-  // Derive a domain-separated key from DATABASE_URL when configured, or fall back in test/dev.
+  if (authEnv.nodeEnv === "production") {
+    throw new Error(
+      "AUTH_RATE_LIMIT_SECRET is required in production and cannot fall back to derived keys.",
+    );
+  }
+
+  // Non-production local development / test fallback only.
   const dbUrl = getDatabaseUrl();
   const baseMaterial = dbUrl ?? "doptortech-dev-test-rate-limit-fallback";
   return createHash("sha256")
@@ -42,7 +48,16 @@ function getRateLimitHmacSecret(): string {
  * Generates a keyed HMAC bucket identifier so raw emails and client IPs are never stored
  * inside `auth_rate_limits.bucket_key`.
  */
-export function createRateLimitBucketKey(scope: "ip" | "email_ip", identifier: string): string {
+export type RateLimitScope =
+  | "ip"
+  | "email_ip"
+  | "email"
+  | "fp_ip"
+  | "fp_email"
+  | "rp_ip"
+  | "cp_user";
+
+export function createRateLimitBucketKey(scope: RateLimitScope, identifier: string): string {
   const secret = getRateLimitHmacSecret();
   const digest = createHmac("sha256", secret).update(`${scope}:${identifier}`, "utf8").digest("hex");
   return `${scope}:${digest}`;

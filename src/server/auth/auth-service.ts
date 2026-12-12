@@ -1,22 +1,26 @@
 import "server-only";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { getAuthEnv } from "@/lib/env.server";
-import { BadRequestError, UnauthorizedError } from "@/lib/errors";
+import { BadRequestError, TooManyRequestsError, UnauthorizedError } from "@/lib/errors";
 import {
   ZERO_AUDIT_ENTITY_ID,
   writeSecurityAuditLog,
 } from "@/server/auth/audit";
 import { hashPassword, verifyPassword } from "@/server/auth/password";
 import {
+  assertActionNotRateLimited,
   assertLoginNotRateLimited,
+  clearActionRateLimit,
   clearLoginRateLimitOnSuccess,
+  recordActionFailure,
   recordFailedLoginAttempt,
 } from "@/server/auth/rate-limit";
 import {
   createUserSession,
   revokeAllUserSessions,
-  type AuthenticatedUser,
 } from "@/server/auth/session";
+import { resolveAuthorizationContext } from "@/server/security/authorization";
+import type { AuthorizationContext } from "@/server/security/permissions";
 import { generateOpaqueToken, hashOpaqueToken, normalizeEmail } from "@/server/auth/tokens";
 
 // Syntactically valid dummy PHC Argon2id digest used solely for constant-work timing equalization
@@ -25,7 +29,7 @@ const TIMING_EQUALIZATION_HASH =
   "$argon2id$v=19$m=65536,t=3,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 export interface LoginResult {
-  user: AuthenticatedUser;
+  user: AuthorizationContext;
   rawToken: string;
   expiresAt: Date;
 }
@@ -134,6 +138,19 @@ export async function loginWithPassword(
       data: { lastLoginAt: now },
     });
 
+    const authContext = await resolveAuthorizationContext(tx, {
+      sessionId: created.sessionId,
+      userId: user.id,
+      employeeId: user.employee?.id ?? null,
+      name: user.name,
+      email: user.email,
+      designation: user.employee?.designation ?? null,
+      departmentName: user.employee?.department.name ?? null,
+      roles: user.userRoles.map((entry) => entry.role.code),
+      lastLoginAt: now.toISOString(),
+      sessionExpiresAt: created.expiresAt.toISOString(),
+    });
+
     await writeSecurityAuditLog(tx, {
       actorId: user.id,
       entityType: "USER",
@@ -148,18 +165,7 @@ export async function loginWithPassword(
     return {
       rawToken: created.rawToken,
       expiresAt: created.expiresAt,
-      user: {
-        sessionId: created.sessionId,
-        userId: user.id,
-        employeeId: user.employee?.id ?? null,
-        name: user.name,
-        email: user.email,
-        designation: user.employee?.designation ?? null,
-        departmentName: user.employee?.department.name ?? null,
-        roles: user.userRoles.map((entry) => entry.role.code),
-        lastLoginAt: now.toISOString(),
-        sessionExpiresAt: created.expiresAt.toISOString(),
-      },
+      user: authContext,
     };
   });
 }
@@ -193,8 +199,27 @@ export async function changeUserPassword(
     throw new UnauthorizedError("Authentication required.");
   }
 
+  await assertActionNotRateLimited(db, {
+    scope: "cp_user",
+    identifier: user.id,
+    now,
+  });
+
   const currentValid = await verifyPassword(params.currentPassword, user.passwordHash);
   if (!currentValid) {
+    const failure = await recordActionFailure(db, {
+      scope: "cp_user",
+      identifier: user.id,
+      maxAttempts: 5,
+      now,
+    });
+    if (failure.lockedUntil && failure.lockedUntil > now) {
+      const retryAfter = Math.max(1, Math.ceil((failure.lockedUntil.getTime() - now.getTime()) / 1000));
+      throw new TooManyRequestsError(
+        "Too many incorrect password attempts. Please try again later.",
+        retryAfter,
+      );
+    }
     throw new UnauthorizedError("Current password is incorrect.");
   }
 
@@ -223,6 +248,11 @@ export async function changeUserPassword(
       "PASSWORD_CHANGED",
       now,
     );
+
+    await clearActionRateLimit(tx, {
+      scope: "cp_user",
+      identifier: user.id,
+    });
 
     await writeSecurityAuditLog(tx, {
       actorId: user.id,
@@ -351,7 +381,35 @@ export async function resetPasswordWithToken(
   const now = params.now ?? new Date();
   const tokenHash = hashOpaqueToken(params.token);
 
-  // Pre-hash before opening transaction lock.
+  // Verify token existence, unused state, expiry, and active user/employee status BEFORE Argon2id hashing.
+  const preCheck = await db.passwordResetToken.findUnique({
+    where: { tokenHash },
+    select: {
+      id: true,
+      expiresAt: true,
+      usedAt: true,
+      user: {
+        select: {
+          isActive: true,
+          employee: {
+            select: { isActive: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (
+    !preCheck ||
+    preCheck.usedAt !== null ||
+    preCheck.expiresAt <= now ||
+    !preCheck.user.isActive ||
+    (preCheck.user.employee !== null && !preCheck.user.employee.isActive)
+  ) {
+    throw new BadRequestError("Invalid or expired password reset token.");
+  }
+
+  // Hash only after cheap pre-checks succeed; re-validate under SELECT ... FOR UPDATE lock inside tx.
   const nextPasswordHash = await hashPassword(params.newPassword);
 
   return db.$transaction(async (tx) => {
@@ -369,10 +427,16 @@ export async function resetPasswordWithToken(
 
     const user = await tx.user.findUnique({
       where: { id: tokenRecord.user_id },
-      select: { id: true, isActive: true },
+      select: {
+        id: true,
+        isActive: true,
+        employee: {
+          select: { isActive: true },
+        },
+      },
     });
 
-    if (!user || !user.isActive) {
+    if (!user || !user.isActive || (user.employee !== null && !user.employee.isActive)) {
       throw new BadRequestError("Invalid or expired password reset token.");
     }
 

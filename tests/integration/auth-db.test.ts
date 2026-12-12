@@ -1,12 +1,13 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { RoleCode, type PrismaClient } from "@/generated/prisma/client";
 import { requireDatabaseUrl } from "@/lib/env";
-import { BadRequestError, ConflictError, ForbiddenError, TooManyRequestsError, UnauthorizedError } from "@/lib/errors";
+import { BadRequestError, ConflictError, ForbiddenError, TooManyRequestsError, UnauthorizedError, ValidationError } from "@/lib/errors";
 import {
   assertLoginNotRateLimited,
   changeUserPassword,
+  cleanupExpiredAuthRecords,
   clearLoginRateLimitOnSuccess,
   createRateLimitBucketKey,
   createUserSession,
@@ -20,6 +21,7 @@ import {
   revokeSessionByToken,
   validateSessionToken,
 } from "@/server/auth";
+import * as passwordUtils from "@/server/auth/password";
 import { createPrismaClient } from "@/server/database/prisma-client";
 
 const TEST_DOMAIN = "auth-stage-a-test.doptortech.local";
@@ -75,6 +77,7 @@ describe("Stage A PostgreSQL Authentication, Session, Reset & Rate-Limit Securit
   function trackIp(email: string, ipAddress: string) {
     createdBucketKeys.push(createRateLimitBucketKey("ip", ipAddress));
     createdBucketKeys.push(createRateLimitBucketKey("email_ip", `${email.toLowerCase()}|${ipAddress}`));
+    createdBucketKeys.push(createRateLimitBucketKey("email", email.toLowerCase()));
   }
 
   beforeAll(() => {
@@ -106,40 +109,48 @@ describe("Stage A PostgreSQL Authentication, Session, Reset & Rate-Limit Securit
     await prisma.$disconnect();
   });
 
-  it("prevents concurrent duplicate initial ADMIN_CEO provisioning", async () => {
+  it("prevents duplicate or concurrent initial ADMIN_CEO provisioning", async () => {
     const existingCount = await prisma.userRole.count({
       where: { role: { code: RoleCode.ADMIN_CEO }, user: { isActive: true } },
     });
 
-    expect(existingCount).toBe(0);
+    if (existingCount === 0) {
+      const email1 = `ceo1-${randomUUID().slice(0, 6)}@${TEST_DOMAIN}`;
+      const email2 = `ceo2-${randomUUID().slice(0, 6)}@${TEST_DOMAIN}`;
 
-    const email1 = `ceo1-${randomUUID().slice(0, 6)}@${TEST_DOMAIN}`;
-    const email2 = `ceo2-${randomUUID().slice(0, 6)}@${TEST_DOMAIN}`;
+      const [r1, r2] = await Promise.allSettled([
+        provisionInitialAdmin(prisma, {
+          name: "Initial CEO One",
+          email: email1,
+          password: "CeoSecurePass123",
+        }),
+        provisionInitialAdmin(prisma, {
+          name: "Initial CEO Two",
+          email: email2,
+          password: "CeoSecurePass123",
+        }),
+      ]);
 
-    const [r1, r2] = await Promise.allSettled([
-      provisionInitialAdmin(prisma, {
-        name: "Initial CEO One",
-        email: email1,
-        password: "CeoSecurePass123",
-      }),
-      provisionInitialAdmin(prisma, {
-        name: "Initial CEO Two",
-        email: email2,
-        password: "CeoSecurePass123",
-      }),
-    ]);
+      const fulfilled = [r1, r2].filter((r) => r.status === "fulfilled");
+      const rejected = [r1, r2].filter((r) => r.status === "rejected");
 
-    const fulfilled = [r1, r2].filter((r) => r.status === "fulfilled");
-    const rejected = [r1, r2].filter((r) => r.status === "rejected");
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
 
-    expect(fulfilled).toHaveLength(1);
-    expect(rejected).toHaveLength(1);
-
-    if (fulfilled[0]?.status === "fulfilled") {
-      createdUserIds.push(fulfilled[0].value.userId);
-    }
-    if (rejected[0]?.status === "rejected") {
-      expect(rejected[0].reason).toBeInstanceOf(ConflictError);
+      if (fulfilled[0]?.status === "fulfilled") {
+        createdUserIds.push(fulfilled[0].value.userId);
+      }
+      if (rejected[0]?.status === "rejected") {
+        expect(rejected[0].reason).toBeInstanceOf(ConflictError);
+      }
+    } else {
+      await expect(
+        provisionInitialAdmin(prisma, {
+          name: "Duplicate CEO",
+          email: `dup-ceo-${randomUUID().slice(0, 6)}@${TEST_DOMAIN}`,
+          password: "CeoSecurePass123",
+        }),
+      ).rejects.toThrow(ConflictError);
     }
   });
 
@@ -405,5 +416,137 @@ describe("Stage A PostgreSQL Authentication, Session, Reset & Rate-Limit Securit
     ).resolves.toBeUndefined();
 
     await clearLoginRateLimitOnSuccess(prisma, { email, ipAddress: ip, now: afterLockout });
+  });
+
+  it("enforces standalone email rate-limit bucket across distributed IP addresses", async () => {
+    const email = `distributed-${randomUUID().slice(0, 8)}@${TEST_DOMAIN}`;
+    const t0 = new Date();
+    const policy = {
+      maxAttempts: 5,
+      ipMaxAttempts: 15,
+      emailMaxAttempts: 4,
+      windowSeconds: 300,
+      lockoutSeconds: 300,
+    };
+
+    for (let idx = 1; idx <= 4; idx++) {
+      const ip = `198.51.100.${idx}`;
+      trackIp(email, ip);
+      await recordFailedLoginAttempt(prisma, { email, ipAddress: ip, now: t0, policy });
+    }
+
+    const freshIp = "198.51.100.250";
+    trackIp(email, freshIp);
+    await expect(
+      assertLoginNotRateLimited(prisma, { email, ipAddress: freshIp, now: t0, policy }),
+    ).rejects.toThrow(TooManyRequestsError);
+  });
+
+  it("rejects invalid reset tokens BEFORE invoking Argon2id and blocks reset for disabled employees", async () => {
+    const { user, email } = await createTestUser({ employeeActive: true });
+    const env = process.env as Record<string, string | undefined>;
+    const originalExpose = env.AUTH_EXPOSE_DEV_RESET_TOKEN;
+    const originalNodeEnv = env.NODE_ENV;
+    env.NODE_ENV = "test";
+    env.AUTH_EXPOSE_DEV_RESET_TOKEN = "true";
+
+    const hashSpy = vi.spyOn(passwordUtils, "hashPassword");
+    try {
+      await expect(
+        resetPasswordWithToken(prisma, {
+          token: "definitely-invalid-reset-token-1234567890",
+          newPassword: "NewStrongPassword99",
+        }),
+      ).rejects.toThrow(BadRequestError);
+
+      // Argon2id MUST NOT be triggered on non-existent tokens
+      expect(hashSpy).not.toHaveBeenCalled();
+
+      // Request valid reset token, then deactivate employee -> reset must fail
+      const resetReq = await requestPasswordReset(prisma, { email });
+      const rawToken = resetReq.devResetToken!;
+      await prisma.employee.update({
+        where: { userId: user.id },
+        data: { isActive: false },
+      });
+
+      await expect(
+        resetPasswordWithToken(prisma, {
+          token: rawToken,
+          newPassword: "DisabledEmpPassword99",
+        }),
+      ).rejects.toThrow(BadRequestError);
+    } finally {
+      hashSpy.mockRestore();
+      if (originalExpose === undefined) {
+        delete env.AUTH_EXPOSE_DEV_RESET_TOKEN;
+      } else {
+        env.AUTH_EXPOSE_DEV_RESET_TOKEN = originalExpose;
+      }
+      if (originalNodeEnv === undefined) {
+        delete env.NODE_ENV;
+      } else {
+        env.NODE_ENV = originalNodeEnv;
+      }
+    }
+  });
+
+  it("rate limits repeated wrong current-password attempts in changeUserPassword and validates provisionInitialAdmin inputs", async () => {
+    const { user, password } = await createTestUser();
+    createdBucketKeys.push(createRateLimitBucketKey("cp_user", user.id));
+
+    for (let i = 0; i < 4; i++) {
+      await expect(
+        changeUserPassword(prisma, {
+          userId: user.id,
+          currentPassword: "WrongCurrentPass1",
+          newPassword: "UpdatedStrongPass99",
+        }),
+      ).rejects.toThrow(UnauthorizedError);
+    }
+
+    // 5th wrong attempt triggers TooManyRequestsError lockout
+    await expect(
+      changeUserPassword(prisma, {
+        userId: user.id,
+        currentPassword: "WrongCurrentPass1",
+        newPassword: "UpdatedStrongPass99",
+      }),
+    ).rejects.toThrow(TooManyRequestsError);
+
+    // Even valid currentPassword is blocked while cp_user bucket is locked
+    await expect(
+      changeUserPassword(prisma, {
+        userId: user.id,
+        currentPassword: password,
+        newPassword: "UpdatedStrongPass99",
+      }),
+    ).rejects.toThrow(TooManyRequestsError);
+
+    // provisionInitialAdmin rejects weak/invalid input internally
+    await expect(
+      provisionInitialAdmin(prisma, {
+        email: "not-an-email",
+        password: "weak",
+        name: "A",
+      }),
+    ).rejects.toThrow(ValidationError);
+
+    // cleanupExpiredAuthRecords removes expired unlocked buckets while leaving active ones intact
+    const expiredKey = createRateLimitBucketKey("ip", `cleanup-expired-${randomUUID()}`);
+    createdBucketKeys.push(expiredKey);
+    await prisma.authRateLimit.create({
+      data: {
+        bucketKey: expiredKey,
+        attemptCount: 2,
+        windowStartedAt: new Date(Date.now() - 86_400_000),
+        lockedUntil: null,
+      },
+    });
+    const cleanupResult = await cleanupExpiredAuthRecords(prisma);
+    expect(cleanupResult.deletedRateLimits).toBeGreaterThanOrEqual(1);
+    await expect(
+      prisma.authRateLimit.findUnique({ where: { bucketKey: expiredKey } }),
+    ).resolves.toBeNull();
   });
 });

@@ -12,7 +12,13 @@ const globalForPrisma = globalThis as unknown as {
  * Creates a PrismaClient backed by the Prisma 7 PostgreSQL driver adapter (`@prisma/adapter-pg`).
  */
 export function createPrismaClient(connectionString: string, existingPool?: Pool): PrismaClient {
-  const pool = existingPool ?? new Pool({ connectionString });
+  const pool =
+    existingPool ??
+    new Pool({
+      connectionString,
+      max: 15,
+      idleTimeoutMillis: 30_000,
+    });
   const adapter = new PrismaPg(pool);
 
   return new PrismaClient({
@@ -22,8 +28,8 @@ export function createPrismaClient(connectionString: string, existingPool?: Pool
 }
 
 /**
- * Returns the singleton PrismaClient instance, reusing it across hot reloads in development.
- * Throws a clear configuration error if DATABASE_URL is missing or invalid.
+ * Returns the singleton PrismaClient instance, reusing it across requests in production
+ * and hot reloads in development so PostgreSQL connection pools are never leaked.
  */
 export function getPrismaClient(): PrismaClient {
   if (globalForPrisma.prisma) {
@@ -31,13 +37,17 @@ export function getPrismaClient(): PrismaClient {
   }
 
   const connectionString = requireDatabaseUrl();
-  const pool = globalForPrisma.pgPool ?? new Pool({ connectionString });
+  const pool =
+    globalForPrisma.pgPool ??
+    new Pool({
+      connectionString,
+      max: 15,
+      idleTimeoutMillis: 30_000,
+    });
   const client = createPrismaClient(connectionString, pool);
 
-  if (process.env.NODE_ENV !== "production") {
-    globalForPrisma.pgPool = pool;
-    globalForPrisma.prisma = client;
-  }
+  globalForPrisma.pgPool = pool;
+  globalForPrisma.prisma = client;
 
   return client;
 }

@@ -36,7 +36,10 @@ function hashArgon2idForTest(password: string): Promise<string> {
   });
 }
 
-export async function createE2ETestUser(label: string): Promise<ProvisionedE2EUser> {
+export async function createE2ETestUser(
+  label: string,
+  roleCode: "ADMIN_CEO" | "PROJECT_ASSIGNER" | "PROJECT_MANAGER" | "SALES_MANAGER" | "SALES_MEMBER" | "DEVELOPER" = "PROJECT_MANAGER",
+): Promise<ProvisionedE2EUser> {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) {
     throw new Error("DATABASE_URL is required to run Playwright E2E authentication tests.");
@@ -56,7 +59,8 @@ export async function createE2ETestUser(label: string): Promise<ProvisionedE2EUs
     const passwordHash = await hashArgon2idForTest(password);
 
     const roleRes = await client.query<{ id: string }>(
-      "SELECT id FROM roles WHERE code = 'PROJECT_MANAGER' LIMIT 1",
+      "SELECT id FROM roles WHERE code = $1 LIMIT 1",
+      [roleCode],
     );
     const deptRes = await client.query<{ id: string }>(
       "SELECT id FROM departments WHERE is_active = true LIMIT 1",
@@ -97,13 +101,50 @@ export async function cleanupE2ETestUser(userId: string): Promise<void> {
   const client = new Client({ connectionString });
   await client.connect();
   try {
-    await client.query("DELETE FROM audit_logs WHERE actor_id = $1::uuid OR entity_id = $1::uuid", [
-      userId,
-    ]);
+    const empRes = await client.query<{ id: string }>(
+      "SELECT id FROM employees WHERE user_id = $1::uuid",
+      [userId],
+    );
+    const empId = empRes.rows[0]?.id;
+
+    if (empId) {
+      await client.query(
+        "DELETE FROM audit_logs WHERE actor_id = $1::uuid OR entity_id = $1::uuid OR entity_id = $2::uuid",
+        [userId, empId],
+      );
+    } else {
+      await client.query("DELETE FROM audit_logs WHERE actor_id = $1::uuid OR entity_id = $1::uuid", [
+        userId,
+      ]);
+    }
+    await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1::uuid", [userId]);
+    await client.query("DELETE FROM user_sessions WHERE user_id = $1::uuid", [userId]);
     await client.query("DELETE FROM employees WHERE user_id = $1::uuid", [userId]);
     await client.query("DELETE FROM users WHERE id = $1::uuid", [userId]);
   } finally {
     await client.end();
+  }
+}
+
+export async function cleanupE2ETestUserByEmail(email: string): Promise<void> {
+  const connectionString = process.env.DATABASE_URL;
+  if (!connectionString || !email) return;
+
+  const client = new Client({ connectionString });
+  await client.connect();
+  try {
+    const userRes = await client.query<{ id: string }>(
+      "SELECT id FROM users WHERE email = $1",
+      [email.trim().toLowerCase()],
+    );
+    const userId = userRes.rows[0]?.id;
+    if (userId) {
+      await client.end();
+      await cleanupE2ETestUser(userId);
+      return;
+    }
+  } finally {
+    await client.end().catch(() => undefined);
   }
 }
 

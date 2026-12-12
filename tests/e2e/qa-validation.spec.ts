@@ -1,6 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { Client } from "pg";
 import {
   cleanupE2ETestUser,
   createE2ETestUser,
@@ -10,13 +12,39 @@ import {
 
 const SCREENSHOT_DIR = path.resolve(process.cwd(), "qa-screenshots");
 let qaUser: ProvisionedE2EUser;
+const QA_TEST_COMPANY = `QA Logistics ${randomUUID().slice(0, 6)}`;
 
 test.beforeAll(async () => {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
-  qaUser = await createE2ETestUser("qa");
+  qaUser = await createE2ETestUser("qa", "ADMIN_CEO");
 });
 
 test.afterAll(async () => {
+  const connectionString = process.env.DATABASE_URL;
+  if (connectionString) {
+    const client = new Client({ connectionString });
+    await client.connect();
+    try {
+      const qRows = await client.query<{ id: string }>(
+        "SELECT id FROM client_queries WHERE subject = $1",
+        ["QA Verification Query"],
+      );
+      for (const qRow of qRows.rows) {
+        await client.query("DELETE FROM audit_logs WHERE entity_id = $1::uuid", [qRow.id]);
+        await client.query("DELETE FROM client_queries WHERE id = $1::uuid", [qRow.id]);
+      }
+      const cRows = await client.query<{ id: string }>(
+        "SELECT id FROM clients WHERE company_name = $1",
+        [QA_TEST_COMPANY],
+      );
+      for (const cRow of cRows.rows) {
+        await client.query("DELETE FROM audit_logs WHERE entity_id = $1::uuid", [cRow.id]);
+        await client.query("DELETE FROM clients WHERE id = $1::uuid", [cRow.id]);
+      }
+    } finally {
+      await client.end();
+    }
+  }
   if (qaUser) {
     await cleanupE2ETestUser(qaUser.userId);
   }
@@ -77,6 +105,15 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     // Test Create Query Dialog
     await page.getByRole("button", { name: "Create Query" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByLabel("Lead Source *")).not.toHaveValue("");
+    const switchNewClientBtn = page.getByRole("button", { name: "+ New Client Instead" });
+    if (await switchNewClientBtn.isVisible()) {
+      await switchNewClientBtn.click();
+    }
+    const newCompanyInput = page.getByLabel("New Company Name *");
+    if (await newCompanyInput.isVisible()) {
+      await newCompanyInput.fill(QA_TEST_COMPANY);
+    }
     await page.getByPlaceholder("e.g., Custom B2B Logistics Portal").fill("QA Verification Query");
     await page
       .getByPlaceholder("Summarize technical and business scope...")

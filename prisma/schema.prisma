@@ -51,6 +51,7 @@ enum QueryStatus {
   ASSIGNED
   CONTACTED
   QUALIFIED
+  UNQUALIFIED
   PROPOSAL_SENT
   NEGOTIATION
   WON
@@ -76,6 +77,7 @@ enum DealStatus {
   LAUNCHED
   PENDING_SCOPE
   CANCELLED
+  LOST
 }
 
 enum ProjectStatus {
@@ -387,6 +389,7 @@ model Employee {
   queryActivities             QueryActivity[]
   queryAssignments            QueryAssignment[]           @relation("QueryAssignedEmployee")
   queryAssignmentsGiven       QueryAssignment[]           @relation("QueryAssignedBy")
+  recordedNegotiations        QueryNegotiation[]
   createdProposals            Proposal[]
   launchedProjects            Project[]                   @relation("ProjectLaunchedBy")
   verifiedProjectBriefs       Project[]                   @relation("ProjectSalesBriefVerifiedBy")
@@ -556,6 +559,7 @@ model ClientQuery {
   services           QueryService[]
   activities         QueryActivity[]
   assignments        QueryAssignment[]
+  negotiations       QueryNegotiation[]
   proposals          Proposal[]
   deal               Deal?
   clientInteractions ClientInteraction[]
@@ -611,27 +615,55 @@ model QueryAssignment {
 }
 
 model Proposal {
-  id           String         @id @default(uuid()) @db.Uuid
-  proposalCode String         @unique @map("proposal_code") @db.VarChar(32)
-  queryId      String         @map("query_id") @db.Uuid
-  createdById  String         @map("created_by") @db.Uuid
-  scopeSummary String?        @map("scope_summary") @db.Text
-  totalAmount  Decimal        @map("total_amount") @db.Decimal(14, 2)
-  currency     String         @default("USD") @db.VarChar(3)
-  status       ProposalStatus @default(DRAFT)
-  sentAt       DateTime?      @map("sent_at") @db.Timestamptz(6)
-  acceptedAt   DateTime?      @map("accepted_at") @db.Timestamptz(6)
-  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id            String         @id @default(uuid()) @db.Uuid
+  proposalCode  String         @unique @map("proposal_code") @db.VarChar(32)
+  queryId       String         @map("query_id") @db.Uuid
+  createdById   String         @map("created_by") @db.Uuid
+  versionNumber Int            @default(1) @map("version_number")
+  scopeSummary  String?        @map("scope_summary") @db.Text
+  totalAmount   Decimal        @map("total_amount") @db.Decimal(14, 2)
+  currency      String         @default("USD") @db.VarChar(3)
+  status        ProposalStatus @default(DRAFT)
+  validUntil    DateTime?      @map("valid_until") @db.Date
+  notes         String?        @db.Text
+  sentAt        DateTime?      @map("sent_at") @db.Timestamptz(6)
+  acceptedAt    DateTime?      @map("accepted_at") @db.Timestamptz(6)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  query     ClientQuery    @relation(fields: [queryId], references: [id], onDelete: Restrict)
-  createdBy Employee       @relation(fields: [createdById], references: [id], onDelete: Restrict)
-  items     ProposalItem[]
-  deal      Deal?
+  query        ClientQuery        @relation(fields: [queryId], references: [id], onDelete: Restrict)
+  createdBy    Employee           @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  items        ProposalItem[]
+  negotiations QueryNegotiation[]
+  deal         Deal?
 
+  @@unique([queryId, versionNumber])
   @@index([queryId])
   @@index([status])
   @@map("proposals")
+}
+
+model QueryNegotiation {
+  id                String   @id @default(uuid()) @db.Uuid
+  queryId           String   @map("query_id") @db.Uuid
+  proposalId        String?  @map("proposal_id") @db.Uuid
+  recordedById      String   @map("recorded_by") @db.Uuid
+  previousAmount    Decimal? @map("previous_amount") @db.Decimal(14, 2)
+  revisedAmount     Decimal? @map("revised_amount") @db.Decimal(14, 2)
+  currency          String   @default("USD") @db.VarChar(3)
+  scopeNotes        String?  @map("scope_notes") @db.Text
+  discussionSummary String   @map("discussion_summary") @db.Text
+  agreedTerms       String?  @map("agreed_terms") @db.Text
+  negotiatedAt      DateTime @default(now()) @map("negotiated_at") @db.Timestamptz(6)
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  query      ClientQuery @relation(fields: [queryId], references: [id], onDelete: Cascade)
+  proposal   Proposal?   @relation(fields: [proposalId], references: [id], onDelete: SetNull)
+  recordedBy Employee    @relation(fields: [recordedById], references: [id], onDelete: Restrict)
+
+  @@index([queryId, negotiatedAt(sort: Desc)])
+  @@index([proposalId])
+  @@map("query_negotiations")
 }
 
 model ProposalItem {
@@ -652,16 +684,19 @@ model Deal {
   id                 String     @id @default(uuid()) @db.Uuid
   dealCode           String     @unique @map("deal_code") @db.VarChar(32)
   queryId            String     @unique @map("query_id") @db.Uuid
-  acceptedProposalId String     @unique @map("accepted_proposal_id") @db.Uuid
+  acceptedProposalId String?    @unique @map("accepted_proposal_id") @db.Uuid
   confirmedBudget    Decimal    @map("confirmed_budget") @db.Decimal(14, 2)
   currency           String     @default("USD") @db.VarChar(3)
   status             DealStatus @default(CONFIRMED)
+  notes              String?    @db.Text
+  lossReason         String?    @map("loss_reason") @db.Text
   confirmedAt        DateTime   @map("confirmed_at") @db.Timestamptz(6)
+  lostAt             DateTime?  @map("lost_at") @db.Timestamptz(6)
   createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   query            ClientQuery   @relation(fields: [queryId], references: [id], onDelete: Restrict)
-  acceptedProposal Proposal      @relation(fields: [acceptedProposalId], references: [id], onDelete: Restrict)
+  acceptedProposal Proposal?     @relation(fields: [acceptedProposalId], references: [id], onDelete: Restrict)
   services         DealService[]
   projects         Project[]
 

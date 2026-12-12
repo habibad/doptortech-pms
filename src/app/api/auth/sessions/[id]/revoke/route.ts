@@ -1,17 +1,17 @@
 import { connection } from "next/server";
 import { z } from "zod";
 import { jsonError, jsonSuccess } from "@/lib/api-response";
-import { UnauthorizedError } from "@/lib/errors";
 import { getPrisma } from "@/lib/prisma";
 import { parseOrThrow } from "@/lib/validations";
 import {
   assertValidMutationOrigin,
   clearSessionCookieOnResponse,
   extractClientIp,
-  getCurrentAuthenticatedUser,
+  parseJsonBody,
   revokeSessionById,
   withNoStoreHeaders,
 } from "@/server/auth";
+import { requireAuthenticatedUser } from "@/server/security";
 
 const sessionIdSchema = z.string().uuid("Invalid session identifier.");
 
@@ -24,14 +24,15 @@ export async function POST(
   try {
     assertValidMutationOrigin(request);
     const prisma = getPrisma();
-    const actor = await getCurrentAuthenticatedUser(prisma);
-
-    if (!actor) {
-      throw new UnauthorizedError("Authentication is required.");
-    }
+    const actor = await requireAuthenticatedUser(prisma);
 
     const { id } = await context.params;
     const sessionId = parseOrThrow(sessionIdSchema, id);
+
+    // Explicitly accept optional body if provided, without requiring one.
+    if (request.headers.get("content-length") && Number(request.headers.get("content-length")) > 0) {
+      await parseJsonBody(request);
+    }
 
     const result = await revokeSessionById(prisma, {
       sessionId,

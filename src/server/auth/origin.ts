@@ -1,8 +1,10 @@
 import "server-only";
+import { isIP } from "node:net";
 import { getAuthEnv } from "@/lib/env.server";
 import { ForbiddenError } from "@/lib/errors";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+const UNTRUSTED_PROXY_CLIENT_IP = "untrusted-proxy-peer";
 
 function tryExtractOrigin(rawUrl: string | null): string | null {
   if (!rawUrl || rawUrl === "null") {
@@ -20,32 +22,29 @@ function tryExtractOrigin(rawUrl: string | null): string | null {
   }
 }
 
-function getRequestHostOrigin(request: Request): string | null {
-  const host =
-    request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ??
-    request.headers.get("host")?.trim();
+function getRequestHostOrigin(request: Request, trustProxy: boolean): string | null {
+  const host = trustProxy
+    ? (request.headers.get("x-forwarded-host")?.split(",")[0]?.trim() ??
+        request.headers.get("host")?.trim())
+    : request.headers.get("host")?.trim();
+
   if (!host) {
     return null;
   }
 
-  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+  const forwardedProto = trustProxy
+    ? request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim()
+    : undefined;
   const urlProto = tryExtractOrigin(request.url)?.startsWith("https://") ? "https" : "http";
-  const protocol = forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : urlProto;
+  const protocol =
+    forwardedProto === "https" || forwardedProto === "http" ? forwardedProto : urlProto;
 
   return tryExtractOrigin(`${protocol}://${host}`);
 }
 
 /**
  * Validates state-changing authentication requests against allowed application origins.
- *
- * Documented Origin Policy:
- * - Safe HTTP methods (`GET`, `HEAD`, `OPTIONS`) bypass mutation checks.
- * - `Sec-Fetch-Site: cross-site` is always rejected (`403`).
- * - When `Origin` header is present, `"null"` or any origin outside allowed origins is rejected (`403`).
- * - When `Origin` header is absent:
- *   - If `Referer` is present, its origin must match an allowed origin (`403` otherwise).
- *   - If both `Origin` and `Referer` are absent: rejected (`403`) in `production` (and whenever
- *     `requireOrigin` is true); permitted in `development`/`test` only if `Sec-Fetch-Site` is not cross-site.
+ * In `production`, `APP_ORIGIN` is mandatory and arbitrary `Host` / `X-Forwarded-Host` fallbacks are disallowed.
  */
 export function assertValidMutationOrigin(
   request: Request,
@@ -62,12 +61,12 @@ export function assertValidMutationOrigin(
 
   const authEnv = getAuthEnv();
   const allowedOrigins = new Set<string>(authEnv.allowedOrigins);
-  const requestHostOrigin = getRequestHostOrigin(request);
 
-  // When APP_ORIGIN is unset, allow the request's own Host origin (supports local dev/Playwright ports).
-  // In development/test, also allow the active server host origin alongside APP_ORIGIN for multi-port testing.
-  if (requestHostOrigin && (allowedOrigins.size === 0 || authEnv.nodeEnv !== "production")) {
-    allowedOrigins.add(requestHostOrigin);
+  if (authEnv.nodeEnv !== "production") {
+    const requestHostOrigin = getRequestHostOrigin(request, authEnv.trustProxy);
+    if (requestHostOrigin) {
+      allowedOrigins.add(requestHostOrigin);
+    }
   }
 
   const originHeader = request.headers.get("origin");
@@ -93,22 +92,53 @@ export function assertValidMutationOrigin(
   }
 }
 
+function normalizeValidatedIp(candidate: string | undefined): string | null {
+  if (!candidate) {
+    return null;
+  }
+
+  const trimmed = candidate.trim().replace(/^\[|\]$/g, "");
+  const mappedIpv4 = trimmed.startsWith("::ffff:") ? trimmed.slice(7) : trimmed;
+  if (isIP(mappedIpv4) === 0) {
+    return null;
+  }
+
+  return mappedIpv4.slice(0, 64);
+}
+
 /**
- * Extracts best-effort normalized client IP address from trusted proxy or local socket headers.
+ * Extracts client IP safely under explicit `AUTH_TRUST_PROXY` configuration.
+ * When `AUTH_TRUST_PROXY` is false/unset (the safe default), client-supplied `X-Forwarded-For`
+ * and `X-Real-IP` headers are ignored completely so spoofed headers cannot rotate rate-limit buckets.
+ * When `AUTH_TRUST_PROXY=true`, resolves the hop added by the trusted reverse proxy tier
+ * (`entries.length - trustedProxyHops`) rather than the client-spoofable leftmost hop.
  */
 export function extractClientIp(request: Request): string {
+  const authEnv = getAuthEnv();
+  if (!authEnv.trustProxy) {
+    return UNTRUSTED_PROXY_CLIENT_IP;
+  }
+
   const forwardedFor = request.headers.get("x-forwarded-for");
   if (forwardedFor) {
-    const first = forwardedFor.split(",")[0]?.trim();
-    if (first) {
-      return first.slice(0, 64);
+    const entries = forwardedFor
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+    if (entries.length > 0) {
+      const targetIndex = Math.max(0, entries.length - authEnv.trustedProxyHops);
+      const validIp = normalizeValidatedIp(entries[targetIndex]);
+      if (validIp) {
+        return validIp;
+      }
     }
   }
 
-  const realIp = request.headers.get("x-real-ip")?.trim();
+  const realIp = normalizeValidatedIp(request.headers.get("x-real-ip") ?? undefined);
   if (realIp) {
-    return realIp.slice(0, 64);
+    return realIp;
   }
 
-  return "unknown-ip";
+  return UNTRUSTED_PROXY_CLIENT_IP;
 }

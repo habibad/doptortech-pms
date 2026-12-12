@@ -1,4 +1,5 @@
 import type { RoleCode } from "@/generated/prisma/enums";
+import type { PermissionCode } from "../constants/rbac.constants";
 
 export interface AuthSessionUser {
   sessionId: string;
@@ -9,6 +10,7 @@ export interface AuthSessionUser {
   designation: string | null;
   departmentName: string | null;
   roles: RoleCode[];
+  permissions: PermissionCode[];
   lastLoginAt: string | null;
   sessionExpiresAt: string;
 }

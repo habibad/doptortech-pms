@@ -27,11 +27,20 @@ export { assertValidMutationOrigin, extractClientIp } from "./origin";
 export { hashPassword, parsePasswordHash, verifyPassword, type PasswordHashParams } from "./password";
 export { provisionInitialAdmin, type ProvisionInitialAdminInput, type ProvisionInitialAdminResult } from "./provision-admin";
 export {
+  assertActionNotRateLimited,
   assertLoginNotRateLimited,
+  clearActionRateLimit,
   clearLoginRateLimitOnSuccess,
+  consumeActionRateLimit,
+  recordActionFailure,
   recordFailedLoginAttempt,
+  type ActionRateLimitOptions,
   type RateLimitPolicy,
 } from "./rate-limit";
+export {
+  cleanupExpiredAuthRecords,
+  type AuthCleanupResult,
+} from "./cleanup";
 export { parseJsonBody, withNoStoreHeaders } from "./request";
 export {
   createUserSession,

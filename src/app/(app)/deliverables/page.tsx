@@ -6,7 +6,10 @@ import { useMemo, useState } from "react";
 import { PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 import { PageContainer } from "@/components/layout/page-container";
+import { useAuthorization } from "@/components/providers/auth-session-provider";
 import { useRolePreview } from "@/components/providers/role-preview-provider";
+import { useEffectiveCapabilities } from "@/hooks/use-effective-capabilities";
+import { PERMISSION_CODES } from "@/modules/auth";
 import { DataTable, type DataTableColumn } from "@/components/shared/data-table";
 import { FilterToolbar } from "@/components/shared/filter-toolbar";
 import { PageHeader } from "@/components/shared/page-header";
@@ -45,7 +48,9 @@ import { formatDate } from "@/lib/utils";
 
 export default function DeliverablesPage() {
   const router = useRouter();
-  const { capabilities, currentMember } = useRolePreview();
+  const { currentMember } = useRolePreview();
+  const { hasPermission } = useAuthorization();
+  const capabilities = useEffectiveCapabilities();
   const [deliverables, setDeliverables] = useState<Deliverable[]>(DELIVERABLES);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -56,7 +61,9 @@ export default function DeliverablesPage() {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
 
-  const canSubmit = capabilities.canSubmitDeliverable || capabilities.role === "ADMIN_CEO";
+  const canSubmit =
+    capabilities.canSubmitDeliverable ||
+    (hasPermission(PERMISSION_CODES.DELIVERABLES_SUBMIT) && capabilities.role === "ADMIN_CEO");
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();

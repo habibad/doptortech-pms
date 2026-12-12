@@ -102,7 +102,16 @@ const SERVICES = [
   { name: "Mobile App", description: "iOS and Android companion applications." },
 ];
 
-const LEAD_SOURCES = ["Inbound Web", "Clutch", "Referral", "LinkedIn", "Upwork"];
+const LEAD_SOURCES = [
+  "Inbound Web",
+  "Website",
+  "Clutch",
+  "Referral",
+  "LinkedIn",
+  "Upwork",
+  "Fiverr",
+  "Direct B2B",
+];
 
 const TASK_STATUSES = [
   { code: "TODO", name: "To Do", progressPercent: 0, displayOrder: 1 },

@@ -25,7 +25,11 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,
     env: {
+      APP_ORIGIN: BASE_URL,
       AUTH_COOKIE_SECURE: "false",
+      AUTH_COOKIE_NAME: "doptortech_session",
+      AUTH_RATE_LIMIT_SECRET: "playwright-local-http-test-hmac-secret-32chars",
+      AUTH_TRUST_PROXY: "false",
     },
   },
 });

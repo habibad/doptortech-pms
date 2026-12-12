@@ -83,6 +83,12 @@ describe("Stage A Auth API Route Handlers", () => {
       },
     });
     createdUserIds.push(user.id);
+    createdBucketKeys.push(
+      createRateLimitBucketKey("email", email),
+      createRateLimitBucketKey("email_ip", `${email}|127.0.0.1`),
+      createRateLimitBucketKey("email_ip", `${email}|untrusted-proxy-peer`),
+      createRateLimitBucketKey("fp_email", email),
+    );
     return { user, email, password };
   }
 
@@ -95,11 +101,17 @@ describe("Stage A Auth API Route Handlers", () => {
   });
 
   afterAll(async () => {
-    if (createdBucketKeys.length > 0) {
-      await prisma.authRateLimit.deleteMany({
-        where: { bucketKey: { in: createdBucketKeys } },
-      });
-    }
+    const cleanupKeys = new Set<string>([
+      ...createdBucketKeys,
+      createRateLimitBucketKey("ip", "127.0.0.1"),
+      createRateLimitBucketKey("ip", "untrusted-proxy-peer"),
+      createRateLimitBucketKey("fp_ip", "untrusted-proxy-peer"),
+      createRateLimitBucketKey("rp_ip", "untrusted-proxy-peer"),
+      ...createdUserIds.map((uid) => createRateLimitBucketKey("cp_user", uid)),
+    ]);
+    await prisma.authRateLimit.deleteMany({
+      where: { bucketKey: { in: Array.from(cleanupKeys) } },
+    });
     if (createdUserIds.length > 0) {
       await prisma.auditLog.deleteMany({
         where: {
@@ -362,6 +374,72 @@ describe("Stage A Auth API Route Handlers", () => {
         }),
       );
       expect(resetRes.status).toBe(200);
+
+      // Forgot-password route throttling (email bucket max 5, 6th returns 429 + Retry-After)
+      const fpThrottleEmail = `fp-throttle-${randomUUID().slice(0, 8)}@${TEST_DOMAIN}`;
+      createdBucketKeys.push(createRateLimitBucketKey("fp_email", fpThrottleEmail));
+      for (let i = 0; i < 5; i++) {
+        const res = await forgotPasswordPost(
+          new Request(`${ORIGIN}/api/auth/forgot-password`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: ORIGIN,
+              host: "localhost:3000",
+            },
+            body: JSON.stringify({ email: fpThrottleEmail }),
+          }),
+        );
+        expect(res.status).toBe(200);
+      }
+      const fpLocked = await forgotPasswordPost(
+        new Request(`${ORIGIN}/api/auth/forgot-password`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: ORIGIN,
+            host: "localhost:3000",
+          },
+          body: JSON.stringify({ email: fpThrottleEmail }),
+        }),
+      );
+      expect(fpLocked.status).toBe(429);
+      expect(fpLocked.headers.get("retry-after")).toBeTruthy();
+
+      // Reset-password route throttling (ip bucket max 10 -> 11th returns 429)
+      for (let i = 0; i < 10; i++) {
+        const res = await resetPasswordPost(
+          new Request(`${ORIGIN}/api/auth/reset-password`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: ORIGIN,
+              host: "localhost:3000",
+            },
+            body: JSON.stringify({
+              token: "non-existent-throttle-token-1234567890",
+              newPassword: "FinalResetPass99",
+            }),
+          }),
+        );
+        expect([400, 429]).toContain(res.status);
+      }
+      const rpLocked = await resetPasswordPost(
+        new Request(`${ORIGIN}/api/auth/reset-password`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: ORIGIN,
+            host: "localhost:3000",
+          },
+          body: JSON.stringify({
+            token: "non-existent-throttle-token-1234567890",
+            newPassword: "FinalResetPass99",
+          }),
+        }),
+      );
+      expect(rpLocked.status).toBe(429);
+      expect(rpLocked.headers.get("retry-after")).toBeTruthy();
     } finally {
       if (originalExpose === undefined) {
         delete env.AUTH_EXPOSE_DEV_RESET_TOKEN;

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { ActivityFeed } from "@/components/dashboard/activity-feed";
 import { ProjectTeamSection } from "@/components/projects/project-team-section";
-import { useRolePreview } from "@/components/providers/role-preview-provider";
+import { useEffectiveCapabilities } from "@/hooks/use-effective-capabilities";
 import { EmptyState } from "@/components/shared/empty-state";
 import { PriorityBadge } from "@/components/shared/priority-badge";
 import { ProgressIndicator } from "@/components/shared/progress-indicator";
@@ -30,7 +30,7 @@ import {
 import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 
 export function ProjectTabs({ project }: { project: Project }) {
-  const { capabilities } = useRolePreview();
+  const capabilities = useEffectiveCapabilities();
   const [salesBriefVerified, setSalesBriefVerified] = useState(true);
   const [clientDeliveryConfirmed, setClientDeliveryConfirmed] = useState(
     project.status === "Delivered",

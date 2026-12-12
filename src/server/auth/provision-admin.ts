@@ -29,10 +29,29 @@ export async function provisionInitialAdmin(
   db: PrismaClient,
   input: ProvisionInitialAdminInput,
 ): Promise<ProvisionInitialAdminResult> {
-  const email = normalizeEmail(input.email);
-  const name = input.name.trim();
-  const designation = (input.designation ?? "Chief Executive Officer").trim();
-  const passwordHash = await hashPassword(input.password);
+  const { z } = await import("zod");
+  const { parseOrThrow, emailSchema } = await import("@/lib/validations");
+  const { strongPasswordSchema } = await import("@/modules/auth");
+
+  const parsed = parseOrThrow(
+    z.object({
+      email: emailSchema,
+      password: strongPasswordSchema,
+      name: z.string().trim().min(2, "Name must be at least 2 characters.").max(150),
+      designation: z
+        .string()
+        .trim()
+        .min(2, "Designation must be at least 2 characters.")
+        .max(150)
+        .optional(),
+    }),
+    input,
+  );
+
+  const email = normalizeEmail(parsed.email);
+  const name = parsed.name;
+  const designation = parsed.designation ?? "Chief Executive Officer";
+  const passwordHash = await hashPassword(parsed.password);
 
   return db.$transaction(async (tx) => {
     const lockedRoles = await tx.$queryRaw<Array<{ id: string; code: RoleCode }>>`

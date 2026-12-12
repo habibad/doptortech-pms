@@ -18,6 +18,7 @@ import {
   TrendingUpIcon,
   UsersIcon,
 } from "lucide-react";
+import { useAuthorization } from "@/components/providers/auth-session-provider";
 import { useRolePreview } from "@/components/providers/role-preview-provider";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -45,10 +46,19 @@ interface AppSidebarProps {
 export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
   const pathname = usePathname();
   const { role, capabilities } = useRolePreview();
+  const { hasPermission, hasAnyPermission } = useAuthorization();
 
   const visibleGroups = SIDEBAR_NAVIGATION.map((group) => ({
     ...group,
-    items: group.items.filter((item) => !item.roles || item.roles.includes(role)),
+    items: group.items.filter((item) => {
+      if (item.requiredPermission && !hasPermission(item.requiredPermission)) {
+        return false;
+      }
+      if (item.requiredAnyPermissions && !hasAnyPermission(item.requiredAnyPermissions)) {
+        return false;
+      }
+      return !item.roles || item.roles.includes(role);
+    }),
   })).filter((group) => group.items.length > 0);
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {

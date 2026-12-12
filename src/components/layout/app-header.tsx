@@ -98,8 +98,7 @@ export function AppHeader({
         return;
       }
       toast.success("Signed out.");
-      router.replace("/login");
-      router.refresh();
+      window.location.assign("/login");
     } catch {
       toast.error("Unable to sign out right now.");
     } finally {
@@ -140,8 +139,7 @@ export function AppHeader({
       setNewPassword("");
       setConfirmPassword("");
       toast.success("Password updated. Please sign in again.");
-      router.replace("/login");
-      router.refresh();
+      window.location.assign("/login");
     } catch {
       setPasswordError("Unable to change password right now.");
     } finally {
@@ -217,7 +215,7 @@ export function AppHeader({
               <DropdownMenuLabel className="space-y-0.5">
                 <div className="text-xs font-semibold">Role Preview Switcher</div>
                 <div className="text-[11px] font-normal text-muted-foreground">
-                  Frontend preview only — inspects menu and action visibility.
+                  Visual preview only — server permissions strictly enforce actual access.
                 </div>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />

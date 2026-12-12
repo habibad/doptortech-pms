@@ -4,13 +4,27 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { getAuthEnv } from "@/lib/env.server";
 import { TooManyRequestsError } from "@/lib/errors";
 import type { DbClientLike } from "@/server/auth/audit";
-import { createRateLimitBucketKey, normalizeEmail } from "@/server/auth/tokens";
+import {
+  createRateLimitBucketKey,
+  normalizeEmail,
+  type RateLimitScope,
+} from "@/server/auth/tokens";
 
 export interface RateLimitPolicy {
   maxAttempts: number;
   ipMaxAttempts: number;
+  emailMaxAttempts: number;
   windowSeconds: number;
   lockoutSeconds: number;
+}
+
+export interface ActionRateLimitOptions {
+  scope: RateLimitScope;
+  identifier: string;
+  maxAttempts: number;
+  windowSeconds?: number;
+  lockoutSeconds?: number;
+  now?: Date;
 }
 
 interface RateLimitRow {
@@ -24,6 +38,7 @@ function resolveRateLimitPolicy(overrides?: Partial<RateLimitPolicy>): RateLimit
   return {
     maxAttempts,
     ipMaxAttempts: overrides?.ipMaxAttempts ?? Math.max(maxAttempts * 3, maxAttempts),
+    emailMaxAttempts: overrides?.emailMaxAttempts ?? Math.max(maxAttempts * 2, 10),
     windowSeconds: overrides?.windowSeconds ?? env.rateLimitWindowSeconds,
     lockoutSeconds: overrides?.lockoutSeconds ?? env.rateLimitLockoutSeconds,
   };
@@ -32,33 +47,25 @@ function resolveRateLimitPolicy(overrides?: Partial<RateLimitPolicy>): RateLimit
 function getBucketKeys(email: string, ipAddress: string): {
   emailIpKey: string;
   ipKey: string;
+  emailKey: string;
 } {
   const normalized = normalizeEmail(email);
   return {
     emailIpKey: createRateLimitBucketKey("email_ip", `${normalized}|${ipAddress}`),
     ipKey: createRateLimitBucketKey("ip", ipAddress),
+    emailKey: createRateLimitBucketKey("email", normalized),
   };
 }
 
-/**
- * Checks whether the normalized `(email + ip)` or independent `ip` bucket is currently locked.
- * Throws `TooManyRequestsError` with safe `retryAfterSeconds` if throttled.
- */
-export async function assertLoginNotRateLimited(
+async function assertBucketsNotLocked(
   db: DbClientLike,
-  params: {
-    email: string;
-    ipAddress: string;
-    now?: Date;
-    policy?: Partial<RateLimitPolicy>;
-  },
+  bucketKeys: string[],
+  now: Date,
+  message = "Too many attempts. Please try again later.",
 ): Promise<void> {
-  const now = params.now ?? new Date();
-  const { emailIpKey, ipKey } = getBucketKeys(params.email, params.ipAddress);
-
   const activeLocks = await db.authRateLimit.findMany({
     where: {
-      bucketKey: { in: [emailIpKey, ipKey] },
+      bucketKey: { in: bucketKeys },
       lockedUntil: { gt: now },
     },
     select: { lockedUntil: true },
@@ -76,9 +83,30 @@ export async function assertLoginNotRateLimited(
   }
 
   const retryAfterSeconds = Math.max(1, Math.ceil((latestLockMs - now.getTime()) / 1000));
-  throw new TooManyRequestsError(
+  throw new TooManyRequestsError(message, retryAfterSeconds);
+}
+
+/**
+ * Checks whether `(email + ip)`, independent `ip`, or standalone normalized `email` bucket
+ * is currently locked. Throws `429 TooManyRequestsError` with safe `retryAfterSeconds`.
+ */
+export async function assertLoginNotRateLimited(
+  db: DbClientLike,
+  params: {
+    email: string;
+    ipAddress: string;
+    now?: Date;
+    policy?: Partial<RateLimitPolicy>;
+  },
+): Promise<void> {
+  const now = params.now ?? new Date();
+  const { emailIpKey, ipKey, emailKey } = getBucketKeys(params.email, params.ipAddress);
+
+  await assertBucketsNotLocked(
+    db,
+    [emailIpKey, ipKey, emailKey],
+    now,
     "Too many login attempts. Please try again later.",
-    retryAfterSeconds,
   );
 }
 
@@ -154,8 +182,7 @@ async function incrementBucketAtomic(
 }
 
 /**
- * Atomically records a failed authentication attempt across both `email_ip` and `ip` buckets.
- * Safe against concurrent login races via single-statement PostgreSQL UPSERT.
+ * Atomically records a failed login attempt across `email_ip`, `ip`, and `email` buckets.
  */
 export async function recordFailedLoginAttempt(
   db: DbClientLike,
@@ -168,9 +195,9 @@ export async function recordFailedLoginAttempt(
 ): Promise<{ lockedUntil: Date | null }> {
   const now = params.now ?? new Date();
   const policy = resolveRateLimitPolicy(params.policy);
-  const { emailIpKey, ipKey } = getBucketKeys(params.email, params.ipAddress);
+  const { emailIpKey, ipKey, emailKey } = getBucketKeys(params.email, params.ipAddress);
 
-  const [emailIpResult, ipResult] = await Promise.all([
+  const [emailIpResult, ipResult, emailResult] = await Promise.all([
     incrementBucketAtomic(db, {
       bucketKey: emailIpKey,
       maxAttempts: policy.maxAttempts,
@@ -185,9 +212,20 @@ export async function recordFailedLoginAttempt(
       lockoutSeconds: policy.lockoutSeconds,
       now,
     }),
+    incrementBucketAtomic(db, {
+      bucketKey: emailKey,
+      maxAttempts: policy.emailMaxAttempts,
+      windowSeconds: policy.windowSeconds,
+      lockoutSeconds: policy.lockoutSeconds,
+      now,
+    }),
   ]);
 
-  const lockTimes = [emailIpResult.locked_until, ipResult.locked_until]
+  const lockTimes = [
+    emailIpResult.locked_until,
+    ipResult.locked_until,
+    emailResult.locked_until,
+  ]
     .filter((d): d is Date => d !== null)
     .map((d) => d.getTime());
 
@@ -197,8 +235,7 @@ export async function recordFailedLoginAttempt(
 }
 
 /**
- * Clears prior failure state for the `(email + ip)` bucket and unlocked `ip` bucket
- * after a verified successful authentication.
+ * Clears prior failure state for `(email + ip)` and unlocked `ip` / `email` buckets after valid auth.
  */
 export async function clearLoginRateLimitOnSuccess(
   db: DbClientLike,
@@ -209,14 +246,102 @@ export async function clearLoginRateLimitOnSuccess(
   },
 ): Promise<void> {
   const now = params.now ?? new Date();
-  const { emailIpKey, ipKey } = getBucketKeys(params.email, params.ipAddress);
+  const { emailIpKey, ipKey, emailKey } = getBucketKeys(params.email, params.ipAddress);
 
   await db.authRateLimit.deleteMany({
     where: {
       OR: [
         { bucketKey: emailIpKey },
         { bucketKey: ipKey, OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
+        { bucketKey: emailKey, OR: [{ lockedUntil: null }, { lockedUntil: { lte: now } }] },
       ],
     },
+  });
+}
+
+/**
+ * Checks if an action-scoped rate-limit bucket (e.g., `fp_ip`, `rp_ip`, `cp_user`) is locked.
+ */
+export async function assertActionNotRateLimited(
+  db: DbClientLike,
+  options: Pick<ActionRateLimitOptions, "scope" | "identifier" | "now">,
+): Promise<void> {
+  const now = options.now ?? new Date();
+  const bucketKey = createRateLimitBucketKey(options.scope, options.identifier);
+  await assertBucketsNotLocked(db, [bucketKey], now);
+}
+
+/**
+ * Atomically checks and consumes one attempt for sensitive non-login actions (e.g. forgot-password / reset-password).
+ * Throws `TooManyRequestsError` when already locked or when this attempt trips the threshold.
+ */
+export async function consumeActionRateLimit(
+  db: DbClientLike,
+  options: ActionRateLimitOptions,
+): Promise<{ attemptCount: number; lockedUntil: Date | null }> {
+  const now = options.now ?? new Date();
+  const env = getAuthEnv();
+  const windowSeconds = options.windowSeconds ?? env.rateLimitWindowSeconds;
+  const lockoutSeconds = options.lockoutSeconds ?? env.rateLimitLockoutSeconds;
+  const bucketKey = createRateLimitBucketKey(options.scope, options.identifier);
+
+  await assertBucketsNotLocked(db, [bucketKey], now);
+
+  const row = await incrementBucketAtomic(db, {
+    bucketKey,
+    maxAttempts: options.maxAttempts,
+    windowSeconds,
+    lockoutSeconds,
+    now,
+  });
+
+  if (row.locked_until && row.locked_until > now && row.attempt_count > options.maxAttempts) {
+    const retryAfter = Math.max(1, Math.ceil((row.locked_until.getTime() - now.getTime()) / 1000));
+    throw new TooManyRequestsError("Too many attempts. Please try again later.", retryAfter);
+  }
+
+  return {
+    attemptCount: row.attempt_count,
+    lockedUntil: row.locked_until,
+  };
+}
+
+/**
+ * Records a failed verification attempt (e.g., wrong current password on change-password) atomically.
+ */
+export async function recordActionFailure(
+  db: DbClientLike,
+  options: ActionRateLimitOptions,
+): Promise<{ attemptCount: number; lockedUntil: Date | null }> {
+  const now = options.now ?? new Date();
+  const env = getAuthEnv();
+  const windowSeconds = options.windowSeconds ?? env.rateLimitWindowSeconds;
+  const lockoutSeconds = options.lockoutSeconds ?? env.rateLimitLockoutSeconds;
+  const bucketKey = createRateLimitBucketKey(options.scope, options.identifier);
+
+  const row = await incrementBucketAtomic(db, {
+    bucketKey,
+    maxAttempts: options.maxAttempts,
+    windowSeconds,
+    lockoutSeconds,
+    now,
+  });
+
+  return {
+    attemptCount: row.attempt_count,
+    lockedUntil: row.locked_until,
+  };
+}
+
+/**
+ * Clears an action-scoped bucket after successful verification.
+ */
+export async function clearActionRateLimit(
+  db: DbClientLike,
+  options: Pick<ActionRateLimitOptions, "scope" | "identifier">,
+): Promise<void> {
+  const bucketKey = createRateLimitBucketKey(options.scope, options.identifier);
+  await db.authRateLimit.deleteMany({
+    where: { bucketKey },
   });
 }

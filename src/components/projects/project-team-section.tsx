@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ShieldCheckIcon, UserPlusIcon } from "lucide-react";
 import { toast } from "sonner";
-import { useRolePreview } from "@/components/providers/role-preview-provider";
+import { useEffectiveCapabilities } from "@/hooks/use-effective-capabilities";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,7 @@ import {
 import { AGENCY_MEMBERS, getMemberById, type Project } from "@/data";
 
 export function ProjectTeamSection({ project }: { project: Project }) {
-  const { capabilities } = useRolePreview();
+  const capabilities = useEffectiveCapabilities();
   const [primaryDevId, setPrimaryDevId] = useState(project.primaryDeveloperId);
   const [secondaryDevId, setSecondaryDevId] = useState(project.secondaryDeveloperId ?? "");
   const [additionalDevIds, setAdditionalDevIds] = useState<string[]>(project.additionalDeveloperIds);

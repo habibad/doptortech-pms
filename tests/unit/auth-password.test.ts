@@ -54,4 +54,16 @@ describe("Argon2id password hashing and verification", () => {
     await expect(hashPassword("DoptorPass123", { memoryKiB: 1024 })).rejects.toThrow(/bounds/);
     await expect(hashPassword("DoptorPass123", { passes: 99 })).rejects.toThrow(/bounds/);
   });
+
+  it("enforces MAX_PASSWORD_BYTES cap in both hashing and verification to prevent CPU DoS", async () => {
+    const validHash = await hashPassword("DoptorPass123");
+    const overLimitPassword = "A".repeat(1025);
+
+    await expect(hashPassword(overLimitPassword)).rejects.toThrow(/1024 bytes/);
+    await expect(verifyPassword(overLimitPassword, validHash)).resolves.toBe(false);
+
+    const exactLimitPassword = "B".repeat(1024);
+    const exactHash = await hashPassword(exactLimitPassword);
+    await expect(verifyPassword(exactLimitPassword, exactHash)).resolves.toBe(true);
+  });
 });

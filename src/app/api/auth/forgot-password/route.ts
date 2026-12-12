@@ -5,7 +5,9 @@ import { parseOrThrow } from "@/lib/validations";
 import { forgotPasswordSchema } from "@/modules/auth";
 import {
   assertValidMutationOrigin,
+  consumeActionRateLimit,
   extractClientIp,
+  normalizeEmail,
   parseJsonBody,
   requestPasswordReset,
   withNoStoreHeaders,
@@ -20,9 +22,24 @@ export async function POST(request: Request) {
     const input = parseOrThrow(forgotPasswordSchema, body);
 
     const prisma = getPrisma();
+    const ipAddress = extractClientIp(request);
+
+    await Promise.all([
+      consumeActionRateLimit(prisma, {
+        scope: "fp_ip",
+        identifier: ipAddress,
+        maxAttempts: 10,
+      }),
+      consumeActionRateLimit(prisma, {
+        scope: "fp_email",
+        identifier: normalizeEmail(input.email),
+        maxAttempts: 5,
+      }),
+    ]);
+
     const result = await requestPasswordReset(prisma, {
       email: input.email,
-      ipAddress: extractClientIp(request),
+      ipAddress,
     });
 
     return withNoStoreHeaders(jsonSuccess(result));

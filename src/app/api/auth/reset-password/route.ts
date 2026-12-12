@@ -6,6 +6,7 @@ import { resetPasswordSchema } from "@/modules/auth";
 import {
   assertValidMutationOrigin,
   clearSessionCookieOnResponse,
+  consumeActionRateLimit,
   extractClientIp,
   parseJsonBody,
   resetPasswordWithToken,
@@ -21,10 +22,18 @@ export async function POST(request: Request) {
     const input = parseOrThrow(resetPasswordSchema, body);
 
     const prisma = getPrisma();
+    const ipAddress = extractClientIp(request);
+
+    await consumeActionRateLimit(prisma, {
+      scope: "rp_ip",
+      identifier: ipAddress,
+      maxAttempts: 10,
+    });
+
     const result = await resetPasswordWithToken(prisma, {
       token: input.token,
       newPassword: input.newPassword,
-      ipAddress: extractClientIp(request),
+      ipAddress,
     });
 
     const response = jsonSuccess({

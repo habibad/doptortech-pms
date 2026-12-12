@@ -1,10 +1,13 @@
 import "server-only";
 import type { RoleCode } from "@/generated/prisma/client";
 import { getAuthEnv } from "@/lib/env.server";
-import { ForbiddenError, NotFoundError } from "@/lib/errors";
+import { NotFoundError } from "@/lib/errors";
+import type { PermissionCode } from "@/modules/auth/constants/rbac.constants";
 import { writeSecurityAuditLog, type DbClientLike } from "@/server/auth/audit";
 import { readSessionCookieFromHeaders } from "@/server/auth/cookies";
 import { generateOpaqueToken, hashOpaqueToken } from "@/server/auth/tokens";
+import { hasPermission, recordAuthorizationDenied, resolveAuthorizationContext } from "@/server/security/authorization";
+import { isCanonicalRole, PERMISSION_CODES } from "@/server/security/permissions";
 
 export const DEFAULT_ACTIVITY_THROTTLE_MS = 5 * 60 * 1000;
 
@@ -17,6 +20,7 @@ export interface AuthenticatedUser {
   designation: string | null;
   departmentName: string | null;
   roles: RoleCode[];
+  permissions?: PermissionCode[];
   lastLoginAt: string | null;
   sessionExpiresAt: string;
 }
@@ -165,7 +169,9 @@ export async function validateSessionToken(
     email: session.user.email,
     designation: session.user.employee?.designation ?? null,
     departmentName: session.user.employee?.department.name ?? null,
-    roles: session.user.userRoles.map((entry) => entry.role.code),
+    roles: session.user.userRoles
+      .map((entry) => entry.role.code)
+      .filter((code): code is RoleCode => isCanonicalRole(code)),
     lastLoginAt: session.user.lastLoginAt?.toISOString() ?? null,
     sessionExpiresAt: session.expiresAt.toISOString(),
   };
@@ -267,14 +273,15 @@ export async function revokeSessionByToken(
 }
 
 /**
- * Revokes a specific session by ID with a narrowly-scoped Stage A authorization check:
- * callers may revoke their own session, or an active `ADMIN_CEO` may revoke another user's session.
+ * Revokes a specific session by ID using DB-driven Stage B RBAC:
+ * callers may revoke their own session, or an actor holding `system:manage` in PostgreSQL
+ * may revoke another user's session. Never bypasses permissions via hardcoded role names.
  */
 export async function revokeSessionById(
   db: DbClientLike,
   params: {
     sessionId: string;
-    actor: AuthenticatedUser;
+    actor: AuthenticatedUser & { permissions?: PermissionCode[] };
     reason?: string;
     ipAddress?: string | null;
     now?: Date;
@@ -300,9 +307,23 @@ export async function revokeSessionById(
   }
 
   const isSelf = target.userId === params.actor.userId;
-  const isAdminCeo = params.actor.roles.includes("ADMIN_CEO");
+  const actorPermissions =
+    params.actor.permissions ?? (await resolveAuthorizationContext(db, params.actor)).permissions;
+  const hasSystemManage = hasPermission(
+    { permissions: actorPermissions },
+    PERMISSION_CODES.SYSTEM_MANAGE,
+  );
 
-  if (!isSelf && !isAdminCeo) {
+  if (!isSelf && !hasSystemManage) {
+    await recordAuthorizationDenied(db, {
+      actorId: params.actor.userId,
+      entityType: "USER_SESSION",
+      entityId: target.id,
+      ipAddress: params.ipAddress,
+      operation: "session_revoke_cross_user",
+      required: [PERMISSION_CODES.SYSTEM_MANAGE],
+    });
+    const { ForbiddenError } = await import("@/lib/errors");
     throw new ForbiddenError("You are not authorized to revoke another user's session.");
   }
 
