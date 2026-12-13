@@ -61,6 +61,7 @@ import {
   computeAllocationTotalBasisPoints,
   type DeveloperAllocationRow,
 } from "@/modules/tasks/components/dynamic-contribution-editor";
+import { ProjectCommunicationTimelineCard } from "@/modules/communications/components/project-communication-timeline-card";
 import { formatDate, formatDateTime } from "@/lib/utils";
 
 const SELECT_CLS =
@@ -920,6 +921,14 @@ export function ProjectExecutionTabs({
 
       {/* UPDATES & TIMELINE TAB */}
       <TabsContent value="updates" className="space-y-4">
+        <ProjectCommunicationTimelineCard
+          projectId={project.id}
+          contacts={project.clientContacts}
+          canRecordClientInteraction={canPostSalesUpdate}
+          isLocked={isLocked}
+          onParentRefresh={onRefresh}
+        />
+
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">

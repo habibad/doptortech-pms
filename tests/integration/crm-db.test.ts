@@ -368,7 +368,7 @@ describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
     const updatedClient = await getClientById(prisma, smCtx, client.id);
     expect(updatedClient.status).toBe("ACTIVE");
 
-    // Duplicate conversion prevented cleanly
+    // Duplicate conversion prevented cleanly, and creating proposals after a Deal exists is blocked
     await expect(
       convertQueryToDeal(prisma, smCtx, {
         queryId: query.id,
@@ -377,6 +377,54 @@ describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
         confirmedBudget: 32500,
       }),
     ).rejects.toThrow(ConflictError);
+
+    await expect(
+      createProposal(prisma, smCtx, {
+        queryId: query.id,
+        currency: "USD",
+        items: [{ serviceId: serviceA.id, scopeDescription: "Post-deal extra", amount: 1000 }],
+      }),
+    ).rejects.toThrow(ConflictError);
+
+    // 10b. Query marked WON manually before Deal conversion can still draft a Proposal & convert to Deal
+    const preWonQuery = await createQuery(prisma, smCtx, {
+      clientId: client.id,
+      leadSourceId: leadSource.id,
+      subject: "Pre-Won Manual Pipeline Query",
+      requirements: "Marked WON verbally before formalizing commercial proposal.",
+      estimatedBudget: 4500,
+      currency: "USD",
+      serviceIds: [serviceA.id],
+    });
+    createdQueryIds.push(preWonQuery.id);
+    await transitionQueryStatus(prisma, smCtx, preWonQuery.id, {
+      status: "QUALIFIED",
+      reason: "Qualified call",
+    });
+    await transitionQueryStatus(prisma, smCtx, preWonQuery.id, {
+      status: "PROPOSAL_SENT",
+      reason: "Verbal estimate sent",
+    });
+    await transitionQueryStatus(prisma, smCtx, preWonQuery.id, {
+      status: "WON",
+      reason: "Client verbally accepted",
+    });
+
+    const preWonProp = await createProposal(prisma, smCtx, {
+      queryId: preWonQuery.id,
+      currency: "USD",
+      sendImmediately: true,
+      items: [{ serviceId: serviceA.id, scopeDescription: "Formalized SOW scope", amount: 4500 }],
+    });
+    expect(preWonProp.versionNumber).toBe(1);
+    const preWonDeal = await convertQueryToDeal(prisma, smCtx, {
+      queryId: preWonQuery.id,
+      outcome: "CONFIRMED",
+      acceptedProposalId: preWonProp.id,
+      confirmedBudget: 4500,
+      currency: "USD",
+    });
+    expect(preWonDeal.status).toBe("CONFIRMED");
 
     // 11. Separate LOST deal conversion preserves lossReason
     const lostQuery = await createQuery(prisma, smCtx, {

@@ -18,9 +18,14 @@ export const CLIENT_INTERACTION_SELECT = {
   direction: true,
   subject: true,
   summary: true,
+  outcome: true,
+  referenceUrl: true,
+  isManuallyRecorded: true,
   occurredAt: true,
   nextFollowUpAt: true,
+  followUpCompletedAt: true,
   createdAt: true,
+  updatedAt: true,
   client: {
     select: {
       id: true,

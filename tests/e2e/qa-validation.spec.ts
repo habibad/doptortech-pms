@@ -13,6 +13,7 @@ import {
   cleanupE2EFixtureByClientPrefix,
   seedE2EConfirmedDeal,
   seedE2EProjectFixture,
+  seedE2ESubmittedHandover,
   type StageBE2EFixtureIds,
 } from "./helpers/stage-b-test-helper";
 
@@ -25,6 +26,7 @@ let qaDevUser: ProvisionedE2EUser;
 let qaPmUser: ProvisionedE2EUser;
 let qaSmUser: ProvisionedE2EUser;
 let qaProjectFixture: StageBE2EFixtureIds;
+let qaHandoverFixture: { handoverId: string; handoverCode: string };
 
 test.beforeAll(async () => {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -44,6 +46,11 @@ test.beforeAll(async () => {
     pmUserId: qaPmUser.userId,
     smUserId: qaSmUser.userId,
     devUserId: qaDevUser.userId,
+  });
+  qaHandoverFixture = await seedE2ESubmittedHandover({
+    projectId: qaProjectFixture.projectId!,
+    outgoingUserId: qaSmUser.userId,
+    incomingUserId: qaUser.userId,
   });
 });
 
@@ -232,8 +239,9 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await assertNoHorizontalOverflow(page, "Shift Handover List");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "14-shift-handover.png") });
 
-    await page.goto("/handovers/hnd-002");
+    await page.goto(`/handovers/${qaHandoverFixture.handoverId}`);
     await page.getByRole("button", { name: "Acknowledge Incoming Handover" }).click();
+    await page.getByRole("button", { name: "Confirm Acknowledgement" }).click();
     await expect(page.getByText("Acknowledged", { exact: false }).first()).toBeVisible();
 
     // 15. Performance Dashboard + KPI verification (no QA Pass Rate)

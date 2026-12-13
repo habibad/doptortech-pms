@@ -131,6 +131,31 @@ export interface AuthEnv {
   trustedProxyHops: number;
 }
 
+const smtpEnvSchema = z.object({
+  SMTP_HOST: z.preprocess(emptyToUndefined, z.string().trim().min(1).max(255).optional()),
+  SMTP_PORT: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1).max(65535).default(587),
+  ),
+  SMTP_SECURE: z.preprocess(emptyToUndefined, z.enum(["true", "false"]).default("false")),
+  SMTP_USER: z.preprocess(emptyToUndefined, z.string().trim().max(255).optional()),
+  SMTP_PASS: z.preprocess(emptyToUndefined, z.string().max(500).optional()),
+  SMTP_FROM: z.preprocess(
+    emptyToUndefined,
+    z.string().trim().min(3).max(255).optional(),
+  ),
+});
+
+export interface SmtpEnv {
+  configured: boolean;
+  host?: string;
+  port: number;
+  secure: boolean;
+  user?: string;
+  pass?: string;
+  from?: string;
+}
+
 function formatZodIssues(error: z.ZodError): string {
   return error.issues
     .map((issue) => `${issue.path.join(".") || "env"}: ${issue.message}`)
@@ -301,5 +326,37 @@ export function getAuthEnv(): AuthEnv {
     rateLimitSecret: data.AUTH_RATE_LIMIT_SECRET,
     trustProxy: data.AUTH_TRUST_PROXY === "true",
     trustedProxyHops: data.AUTH_TRUSTED_PROXY_HOPS,
+  };
+}
+
+/**
+ * Validates optional server-only SMTP configuration.
+ * Returns `configured: false` when `SMTP_HOST` or `SMTP_FROM` is unset so callers
+ * can safely report unconfigured delivery without leaking credentials.
+ */
+export function getSmtpEnv(): SmtpEnv {
+  const parsed = smtpEnvSchema.safeParse({
+    SMTP_HOST: process.env.SMTP_HOST,
+    SMTP_PORT: process.env.SMTP_PORT,
+    SMTP_SECURE: process.env.SMTP_SECURE,
+    SMTP_USER: process.env.SMTP_USER,
+    SMTP_PASS: process.env.SMTP_PASS,
+    SMTP_FROM: process.env.SMTP_FROM,
+  });
+
+  if (!parsed.success) {
+    throw new Error(`Invalid SMTP environment configuration: ${formatZodIssues(parsed.error)}`);
+  }
+
+  const d = parsed.data;
+  const configured = Boolean(d.SMTP_HOST && d.SMTP_FROM);
+  return {
+    configured,
+    host: d.SMTP_HOST,
+    port: d.SMTP_PORT,
+    secure: d.SMTP_SECURE === "true",
+    user: d.SMTP_USER,
+    pass: d.SMTP_PASS,
+    from: d.SMTP_FROM,
   };
 }

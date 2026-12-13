@@ -139,6 +139,7 @@ export async function createProposal(
       id: true,
       queryCode: true,
       status: true,
+      deal: { select: { id: true, dealCode: true } },
       proposals: {
         orderBy: [{ versionNumber: "desc" }],
         take: 1,
@@ -149,7 +150,12 @@ export async function createProposal(
   if (!query) {
     throw new NotFoundError("Client query not found.");
   }
-  if (query.status === "WON" || query.status === "LOST" || query.status === "UNQUALIFIED") {
+  if (query.deal) {
+    throw new ConflictError(
+      `Query ${query.queryCode} has already been converted to Deal ${query.deal.dealCode}.`,
+    );
+  }
+  if (query.status === "LOST" || query.status === "UNQUALIFIED") {
     throw new ConflictError(`Cannot create a proposal for a query with status ${query.status}.`);
   }
 

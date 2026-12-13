@@ -128,3 +128,20 @@ export {
   type DeliverableListFilters,
   type DeliverableSummaryRecord,
 } from "./deliverable.repository";
+export {
+  buildHandoverReadScopeWhere,
+  findHandoverById,
+  findHandoverCreationMetadata,
+  findPaginatedHandovers,
+  HANDOVER_DETAIL_SELECT,
+  type HandoverListFilters,
+  type HandoverRecord,
+} from "./handover.repository";
+export {
+  buildInteractionReadScopeWhere,
+  findClientInteractionById,
+  findCommunicationMetadataOptions,
+  findPaginatedClientInteractions,
+  findProjectCommunicationSources,
+  type CommunicationListFilters,
+} from "./communication.repository";

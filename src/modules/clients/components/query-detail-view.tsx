@@ -50,7 +50,22 @@ import { formatCurrency, formatDate, formatDateTime } from "@/lib/utils";
 const SELECT_CLS =
   "h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30";
 
-export function QueryDetailView({ queryId }: { queryId: string }) {
+const VALID_TABS = new Set([
+  "overview",
+  "client",
+  "proposals",
+  "negotiations",
+  "activities",
+  "assignments",
+]);
+
+export function QueryDetailView({
+  queryId,
+  initialTab,
+}: {
+  queryId: string;
+  initialTab?: string;
+}) {
   const router = useRouter();
   const capabilities = useEffectiveCapabilities();
   const canMutateSales = capabilities.canCreateQuery;
@@ -61,7 +76,9 @@ export function QueryDetailView({ queryId }: { queryId: string }) {
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const [activeTab, setActiveTab] = useState("overview");
+  const [activeTab, setActiveTab] = useState(() =>
+    initialTab && VALID_TABS.has(initialTab) ? initialTab : "overview",
+  );
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -497,6 +514,8 @@ export function QueryDetailView({ queryId }: { queryId: string }) {
   });
   const eligibleProposalsForDeal = query.proposals.filter((p) => p.status !== "DECLINED");
   const isTerminal = query.status === "WON" || query.status === "LOST";
+  const canDraftCommercials =
+    canMutateSales && !query.deal && query.status !== "LOST" && query.status !== "UNQUALIFIED";
 
   return (
     <PageContainer>
@@ -747,7 +766,7 @@ export function QueryDetailView({ queryId }: { queryId: string }) {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle className="text-base">Proposal Versions</CardTitle>
-              {canMutateSales && !isTerminal && query.status !== "UNQUALIFIED" ? (
+              {canDraftCommercials ? (
                 <Button size="sm" onClick={openCreateProposal}>
                   <FileTextIcon className="mr-1.5 size-3.5" />
                   Create Proposal v{(query.proposals[0]?.versionNumber ?? 0) + 1}
@@ -844,7 +863,7 @@ export function QueryDetailView({ queryId }: { queryId: string }) {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle className="text-base">Pricing & Scope Negotiation History</CardTitle>
-              {canMutateSales && !isTerminal && query.status !== "UNQUALIFIED" ? (
+              {canDraftCommercials ? (
                 <Button
                   size="sm"
                   onClick={() => {

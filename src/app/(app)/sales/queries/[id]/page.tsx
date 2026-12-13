@@ -3,15 +3,23 @@ import { PageContainer } from "@/components/layout/page-container";
 import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { QueryDetailView } from "@/modules/clients/components/query-detail-view";
 
-async function QueryDetailInner({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
-  return <QueryDetailView queryId={id} />;
+async function QueryDetailInner({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
+}) {
+  const [{ id }, resolvedSearch] = await Promise.all([params, searchParams]);
+  return <QueryDetailView queryId={id} initialTab={resolvedSearch.tab} />;
 }
 
 export default function QueryDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   return (
     <Suspense
@@ -21,7 +29,7 @@ export default function QueryDetailPage({
         </PageContainer>
       }
     >
-      <QueryDetailInner params={params} />
+      <QueryDetailInner params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

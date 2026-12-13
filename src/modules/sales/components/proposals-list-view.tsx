@@ -116,7 +116,7 @@ export function ProposalsListView() {
         if (nextMeta) setMetadata(nextMeta);
 
         const firstEligible = nextQueries.find(
-          (q) => q.status !== "WON" && q.status !== "LOST" && q.status !== "UNQUALIFIED",
+          (q) => !q.deal && q.status !== "LOST" && q.status !== "UNQUALIFIED",
         );
         if (firstEligible) {
           setSelectedQueryId((prev) => prev || firstEligible.id);
@@ -190,7 +190,7 @@ export function ProposalsListView() {
   }, [page, search, statusFilter, reloadNonce]);
 
   const eligibleQueries = queries.filter(
-    (q) => q.status !== "WON" && q.status !== "LOST" && q.status !== "UNQUALIFIED",
+    (q) => !q.deal && q.status !== "LOST" && q.status !== "UNQUALIFIED",
   );
 
   function buildInitialItemsForQuery(query: QuerySummaryDto): ProposalLineItemForm[] {
@@ -696,8 +696,8 @@ export function ProposalsListView() {
           ) : !editingProposal && eligibleQueries.length === 0 ? (
             <div className="space-y-4 py-2 text-sm">
               <div className="rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
-                No active Client Queries available for proposals (queries already WON, LOST, or
-                UNQUALIFIED are locked). Create a Client Query first.
+                No unconverted Client Queries available for proposals (queries already converted to a Deal,
+                LOST, or UNQUALIFIED are locked). Create a Client Query first.
               </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setEditorOpen(false)}>

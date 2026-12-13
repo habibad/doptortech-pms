@@ -35,6 +35,8 @@ export const COMMUNICATION_CHANNELS = [
   "ZOOM",
   "PHONE",
   "UPWORK",
+  "MEETING",
+  "OTHER",
 ] as const satisfies readonly CommunicationChannel[];
 
 export const COMMUNICATION_DIRECTIONS = [

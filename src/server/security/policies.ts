@@ -1101,3 +1101,329 @@ export async function assertCanRequestScopeChange(
     );
   }
 }
+
+/**
+ * Checks whether actor holds Sales Manager / Admin oversight for handovers & sales communications.
+ */
+function hasSalesOversight(actor: AuthorizationContext): boolean {
+  return (
+    hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE) ||
+    hasPermission(actor, PERMISSION_CODES.PROJECTS_ASSIGN_SALES_MEMBER)
+  );
+}
+
+/**
+ * Enforces Shift Handover creation authority (`handovers:submit`):
+ * - Admin / Sales Manager oversight may initiate handovers on active agency projects.
+ * - Sales Members may only initiate handovers for projects they are actively assigned to.
+ */
+export async function assertCanAuthorHandover(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!hasPermission(actor, PERMISSION_CODES.HANDOVERS_SUBMIT)) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "handover_author_forbidden",
+      required: [PERMISSION_CODES.HANDOVERS_SUBMIT],
+    });
+    throw new ForbiddenError("You do not have permission to create or submit shift handovers.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("An active employee profile is required to create shift handovers.");
+  }
+
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  if (hasSalesOversight(actor)) {
+    return;
+  }
+
+  const assigned = await db.projectAssignment.findFirst({
+    where: {
+      projectId,
+      employeeId: actor.employeeId,
+      assignmentRole: { in: ["SALES_MEMBER", "SALES_MANAGER"] },
+      endedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!assigned) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "handover_not_assigned_sales",
+    });
+    throw new ForbiddenError(
+      "Only an actively assigned Sales Member (or Sales Manager) may initiate a handover for this project.",
+    );
+  }
+}
+
+/**
+ * Enforces read visibility on a Shift Handover record.
+ */
+export async function assertCanReadHandover(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  handoverId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (
+    !hasPermission(actor, PERMISSION_CODES.HANDOVERS_SUBMIT) &&
+    !hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)
+  ) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "SALES_HANDOVER",
+      entityId: handoverId,
+      ipAddress: audit?.ipAddress,
+      operation: "handover_read_forbidden",
+      required: [PERMISSION_CODES.HANDOVERS_SUBMIT],
+    });
+    throw new ForbiddenError("You do not have permission to view shift handovers.");
+  }
+
+  const handover = await db.salesHandoverNote.findUnique({
+    where: { id: handoverId },
+    select: {
+      id: true,
+      projectId: true,
+      outgoingEmployeeId: true,
+      incomingEmployeeId: true,
+    },
+  });
+  if (!handover) {
+    throw new NotFoundError("Shift handover record not found.");
+  }
+
+  if (hasSalesOversight(actor)) {
+    return;
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required.");
+  }
+
+  if (
+    handover.outgoingEmployeeId === actor.employeeId ||
+    handover.incomingEmployeeId === actor.employeeId
+  ) {
+    return;
+  }
+
+  const assigned = await db.projectAssignment.findFirst({
+    where: {
+      projectId: handover.projectId,
+      employeeId: actor.employeeId,
+      assignmentRole: { in: ["SALES_MEMBER", "SALES_MANAGER"] },
+      endedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!assigned) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "SALES_HANDOVER",
+      entityId: handoverId,
+      ipAddress: audit?.ipAddress,
+      operation: "handover_read_unassigned",
+    });
+    throw new ForbiddenError("You are not authorized to access this shift handover record.");
+  }
+}
+
+/**
+ * Enforces outgoing mutation authority (edit draft, submit, cancel, or revise).
+ */
+export async function assertCanMutateOutgoingHandover(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  handoverId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!hasPermission(actor, PERMISSION_CODES.HANDOVERS_SUBMIT)) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "SALES_HANDOVER",
+      entityId: handoverId,
+      ipAddress: audit?.ipAddress,
+      operation: "handover_mutate_forbidden",
+      required: [PERMISSION_CODES.HANDOVERS_SUBMIT],
+    });
+    throw new ForbiddenError("You do not have permission to modify shift handovers.");
+  }
+
+  const handover = await db.salesHandoverNote.findUnique({
+    where: { id: handoverId },
+    select: { id: true, outgoingEmployeeId: true },
+  });
+  if (!handover) {
+    throw new NotFoundError("Shift handover record not found.");
+  }
+
+  if (hasSalesOversight(actor)) {
+    return;
+  }
+
+  if (!actor.employeeId || handover.outgoingEmployeeId !== actor.employeeId) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "SALES_HANDOVER",
+      entityId: handoverId,
+      ipAddress: audit?.ipAddress,
+      operation: "handover_mutate_not_outgoing",
+    });
+    throw new ForbiddenError(
+      "Only the outgoing Sales Member or an authorized Sales Manager may perform this action.",
+    );
+  }
+}
+
+/**
+ * Strictly restricts handover acknowledgement/rejection to the designated incoming Sales Member
+ * and blocks self-acknowledgement.
+ */
+export async function assertCanRespondToHandover(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  handoverId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!hasPermission(actor, PERMISSION_CODES.HANDOVERS_SUBMIT)) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "SALES_HANDOVER",
+      entityId: handoverId,
+      ipAddress: audit?.ipAddress,
+      operation: "handover_respond_forbidden",
+      required: [PERMISSION_CODES.HANDOVERS_SUBMIT],
+    });
+    throw new ForbiddenError("You do not have permission to acknowledge or reject shift handovers.");
+  }
+
+  const handover = await db.salesHandoverNote.findUnique({
+    where: { id: handoverId },
+    select: { id: true, incomingEmployeeId: true, outgoingEmployeeId: true },
+  });
+  if (!handover) {
+    throw new NotFoundError("Shift handover record not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required.");
+  }
+
+  if (handover.outgoingEmployeeId === actor.employeeId) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "SALES_HANDOVER",
+      entityId: handoverId,
+      ipAddress: audit?.ipAddress,
+      operation: "handover_self_acknowledgement_blocked",
+    });
+    throw new ForbiddenError("You cannot acknowledge or reject your own outgoing shift handover.");
+  }
+
+  if (handover.incomingEmployeeId !== actor.employeeId) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "SALES_HANDOVER",
+      entityId: handoverId,
+      ipAddress: audit?.ipAddress,
+      operation: "handover_respond_not_designated_incoming",
+    });
+    throw new ForbiddenError(
+      "Only the designated incoming Sales Member may acknowledge or reject this handover.",
+    );
+  }
+}
+
+/**
+ * Enforces authority to record/update manual Client Interactions across Projects & Queries.
+ */
+export async function assertCanRecordClientInteraction(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  target: { projectId?: string | null; queryId?: string | null },
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const hasPerm =
+    hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE) ||
+    hasPermission(actor, PERMISSION_CODES.PROJECTS_ASSIGN_SALES_MEMBER) ||
+    hasPermission(actor, PERMISSION_CODES.HANDOVERS_SUBMIT) ||
+    hasPermission(actor, PERMISSION_CODES.QUERIES_CREATE);
+
+  if (!hasPerm) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: target.projectId ? "PROJECT" : "CLIENT_QUERY",
+      entityId: target.projectId ?? target.queryId ?? "00000000-0000-0000-0000-000000000000",
+      ipAddress: audit?.ipAddress,
+      operation: "client_interaction_forbidden",
+    });
+    throw new ForbiddenError("You do not have permission to record client interactions.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("An active employee profile is required to record client communications.");
+  }
+
+  if (hasSalesOversight(actor)) {
+    return;
+  }
+
+  if (target.projectId) {
+    const project = await db.project.findUnique({
+      where: { id: target.projectId },
+      select: { id: true },
+    });
+    if (!project) {
+      throw new NotFoundError("Project not found.");
+    }
+
+    const assigned = await db.projectAssignment.findFirst({
+      where: {
+        projectId: target.projectId,
+        employeeId: actor.employeeId,
+        assignmentRole: { in: ["SALES_MEMBER", "SALES_MANAGER"] },
+        endedAt: null,
+      },
+      select: { id: true },
+    });
+
+    if (!assigned) {
+      await recordAuthorizationDenied(db, {
+        actorId: actor.userId,
+        entityType: "PROJECT",
+        entityId: target.projectId,
+        ipAddress: audit?.ipAddress,
+        operation: "client_interaction_project_unassigned",
+      });
+      throw new ForbiddenError(
+        "Only an assigned project Sales Member or Sales Manager may record client interactions for this project.",
+      );
+    }
+    return;
+  }
+
+  if (target.queryId) {
+    await assertCanMutateQuery(db, actor, target.queryId, audit);
+  }
+}

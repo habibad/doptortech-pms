@@ -99,12 +99,22 @@ export async function recordNegotiation(
   const input = parseOrThrow(recordNegotiationSchema, rawInput);
   const query = await db.clientQuery.findUnique({
     where: { id: queryId },
-    select: { id: true, status: true, queryCode: true },
+    select: {
+      id: true,
+      status: true,
+      queryCode: true,
+      deal: { select: { id: true, dealCode: true } },
+    },
   });
   if (!query) {
     throw new NotFoundError("Client query not found.");
   }
-  if (query.status === "WON" || query.status === "LOST" || query.status === "UNQUALIFIED") {
+  if (query.deal) {
+    throw new ConflictError(
+      `Query ${query.queryCode} has already been converted to Deal ${query.deal.dealCode}.`,
+    );
+  }
+  if (query.status === "LOST" || query.status === "UNQUALIFIED") {
     throw new ConflictError(`Cannot record negotiation notes on a ${query.status} query.`);
   }
 

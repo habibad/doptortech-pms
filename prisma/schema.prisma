@@ -142,6 +142,16 @@ enum CommunicationChannel {
   ZOOM
   PHONE
   UPWORK
+  MEETING
+  OTHER
+}
+
+enum HandoverStatus {
+  DRAFT
+  SUBMITTED
+  ACKNOWLEDGED
+  REJECTED
+  CANCELLED
 }
 
 enum CommunicationDirection {
@@ -413,6 +423,7 @@ model Employee {
   createdSalesBriefs          ProjectSalesBrief[]
   outgoingHandovers           SalesHandoverNote[]         @relation("HandoverOutgoingEmployee")
   incomingHandovers           SalesHandoverNote[]         @relation("HandoverIncomingEmployee")
+  acknowledgedHandovers       SalesHandoverNote[]         @relation("HandoverAcknowledgedBy")
   submittedDeliverables       Deliverable[]
   deliverableReviews          DeliverableReview[]
   kpiResults                  EmployeeKpiResult[]
@@ -1099,19 +1110,24 @@ model FileLink {
 }
 
 model ClientInteraction {
-  id              String                 @id @default(uuid()) @db.Uuid
-  projectId       String?                @map("project_id") @db.Uuid
-  queryId         String?                @map("query_id") @db.Uuid
-  clientId        String                 @map("client_id") @db.Uuid
-  clientContactId String                 @map("client_contact_id") @db.Uuid
-  handledById     String                 @map("handled_by") @db.Uuid
-  channel         CommunicationChannel
-  direction       CommunicationDirection
-  subject         String                 @db.VarChar(255)
-  summary         String                 @db.Text
-  occurredAt      DateTime               @map("occurred_at") @db.Timestamptz(6)
-  nextFollowUpAt  DateTime?              @map("next_followup_at") @db.Timestamptz(6)
-  createdAt       DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                  String                 @id @default(uuid()) @db.Uuid
+  projectId           String?                @map("project_id") @db.Uuid
+  queryId             String?                @map("query_id") @db.Uuid
+  clientId            String                 @map("client_id") @db.Uuid
+  clientContactId     String                 @map("client_contact_id") @db.Uuid
+  handledById         String                 @map("handled_by") @db.Uuid
+  channel             CommunicationChannel
+  direction           CommunicationDirection
+  subject             String                 @db.VarChar(255)
+  summary             String                 @db.Text
+  outcome             String?                @db.VarChar(255)
+  referenceUrl        String?                @map("reference_url") @db.VarChar(500)
+  isManuallyRecorded  Boolean                @default(true) @map("is_manually_recorded")
+  occurredAt          DateTime               @map("occurred_at") @db.Timestamptz(6)
+  nextFollowUpAt      DateTime?              @map("next_followup_at") @db.Timestamptz(6)
+  followUpCompletedAt DateTime?              @map("follow_up_completed_at") @db.Timestamptz(6)
+  createdAt           DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   project       Project?            @relation(fields: [projectId], references: [id], onDelete: Restrict)
   query         ClientQuery?        @relation(fields: [queryId], references: [id], onDelete: Restrict)
@@ -1123,6 +1139,7 @@ model ClientInteraction {
   @@index([projectId, occurredAt(sort: Desc)])
   @@index([queryId, occurredAt(sort: Desc)])
   @@index([clientId])
+  @@index([nextFollowUpAt, followUpCompletedAt])
   @@map("client_interactions")
 }
 
@@ -1193,28 +1210,46 @@ model ProjectSalesBrief {
 }
 
 model SalesHandoverNote {
-  id                   String    @id @default(uuid()) @db.Uuid
-  handoverCode         String    @unique @map("handover_code") @db.VarChar(32)
-  projectId            String    @map("project_id") @db.Uuid
-  outgoingEmployeeId   String    @map("outgoing_employee_id") @db.Uuid
-  incomingEmployeeId   String    @map("incoming_employee_id") @db.Uuid
-  relatedInteractionId String?   @map("related_interaction_id") @db.Uuid
-  lastCommunication    String    @map("last_communication") @db.Text
-  conversationStatus   String    @map("conversation_status") @db.Text
-  latestRequirements   String    @map("latest_requirements") @db.Text
-  pendingActions       String    @map("pending_actions") @db.Text
-  importantNotes       String?   @map("important_notes") @db.Text
-  nextFollowUpAt       DateTime  @map("next_followup_at") @db.Timestamptz(6)
-  handoverAt           DateTime  @default(now()) @map("handover_at") @db.Timestamptz(6)
-  acknowledgedAt       DateTime? @map("acknowledged_at") @db.Timestamptz(6)
+  id                   String         @id @default(uuid()) @db.Uuid
+  handoverCode         String         @unique @map("handover_code") @db.VarChar(32)
+  projectId            String         @map("project_id") @db.Uuid
+  outgoingEmployeeId   String         @map("outgoing_employee_id") @db.Uuid
+  incomingEmployeeId   String         @map("incoming_employee_id") @db.Uuid
+  relatedInteractionId String?        @map("related_interaction_id") @db.Uuid
+  supersedesHandoverId String?        @unique @map("supersedes_handover_id") @db.Uuid
+  status               HandoverStatus @default(DRAFT)
+  handoverTitle        String?        @map("handover_title") @db.VarChar(255)
+  lastCommunication    String         @map("last_communication") @db.Text
+  conversationStatus   String         @map("conversation_status") @db.Text
+  latestRequirements   String         @map("latest_requirements") @db.Text
+  pendingActions       String         @map("pending_actions") @db.Text
+  unresolvedIssues     String?        @map("unresolved_issues") @db.Text
+  importantNotes       String?        @map("important_notes") @db.Text
+  referenceLinks       String?        @map("reference_links") @db.Text
+  nextFollowUpAt       DateTime?      @map("next_followup_at") @db.Timestamptz(6)
+  handoverAt           DateTime       @default(now()) @map("handover_at") @db.Timestamptz(6)
+  submittedAt          DateTime?      @map("submitted_at") @db.Timestamptz(6)
+  acknowledgedAt       DateTime?      @map("acknowledged_at") @db.Timestamptz(6)
+  acknowledgedById     String?        @map("acknowledged_by") @db.Uuid
+  acknowledgementNote  String?        @map("acknowledgement_note") @db.Text
+  rejectedAt           DateTime?      @map("rejected_at") @db.Timestamptz(6)
+  rejectionReason      String?        @map("rejection_reason") @db.Text
+  cancelledAt          DateTime?      @map("cancelled_at") @db.Timestamptz(6)
+  cancellationReason   String?        @map("cancellation_reason") @db.Text
+  updatedAt            DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   project            Project            @relation(fields: [projectId], references: [id], onDelete: Restrict)
   outgoingEmployee   Employee           @relation("HandoverOutgoingEmployee", fields: [outgoingEmployeeId], references: [id], onDelete: Restrict)
   incomingEmployee   Employee           @relation("HandoverIncomingEmployee", fields: [incomingEmployeeId], references: [id], onDelete: Restrict)
+  acknowledgedBy     Employee?          @relation("HandoverAcknowledgedBy", fields: [acknowledgedById], references: [id], onDelete: Restrict)
   relatedInteraction ClientInteraction? @relation(fields: [relatedInteractionId], references: [id], onDelete: SetNull)
+  supersedesHandover SalesHandoverNote? @relation("HandoverRevisionChain", fields: [supersedesHandoverId], references: [id], onDelete: Restrict)
+  revisedByHandover  SalesHandoverNote? @relation("HandoverRevisionChain")
 
   @@index([projectId, handoverAt(sort: Desc)])
-  @@index([incomingEmployeeId, acknowledgedAt])
+  @@index([projectId, status, handoverAt(sort: Desc)])
+  @@index([outgoingEmployeeId, status])
+  @@index([incomingEmployeeId, status, acknowledgedAt])
   @@map("sales_handover_notes")
 }
 

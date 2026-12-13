@@ -1,5 +1,2 @@
-export const COMMUNICATIONS_MODULE = {
-  id: "communications",
-  name: "Sales & Developer Communication",
-  status: "foundation",
-} as const;
+export * from "./types/communication.types";
+export * from "./validators/communication.validators";

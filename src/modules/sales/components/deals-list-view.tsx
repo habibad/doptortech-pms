@@ -598,7 +598,7 @@ export function DealsListView() {
                           type="button"
                           size="xs"
                           variant="outline"
-                          render={<Link href={`/sales/queries/${selectedQueryId}`} />}
+                          render={<Link href={`/sales/queries/${selectedQueryId}?tab=proposals`} />}
                         >
                           Draft Proposal on {selectedQuery?.queryCode}
                         </Button>

@@ -234,6 +234,58 @@ export async function seedE2EProjectFixture(params: {
   }
 }
 
+export async function seedE2ESubmittedHandover(params: {
+  projectId: string;
+  outgoingUserId: string;
+  incomingUserId: string;
+}): Promise<{ handoverId: string; handoverCode: string }> {
+  const client = getDbClient();
+  await client.connect();
+  try {
+    const outEmp = (
+      await client.query<{ id: string }>(
+        "SELECT id FROM employees WHERE user_id = $1::uuid LIMIT 1",
+        [params.outgoingUserId],
+      )
+    ).rows[0]?.id;
+    const inEmp = (
+      await client.query<{ id: string }>(
+        "SELECT id FROM employees WHERE user_id = $1::uuid LIMIT 1",
+        [params.incomingUserId],
+      )
+    ).rows[0]?.id;
+    if (!outEmp || !inEmp) {
+      throw new Error("Outgoing or incoming employee missing for seeded E2E handover.");
+    }
+
+    const handoverId = randomUUID();
+    const handoverCode = `HND-E2E-${handoverId.slice(0, 6).toUpperCase()}`;
+    await client.query(
+      `INSERT INTO sales_handover_notes (
+        id, handover_code, project_id, outgoing_employee_id, incoming_employee_id,
+        status, handover_title, last_communication, conversation_status,
+        latest_requirements, pending_actions, unresolved_issues, important_notes,
+        next_followup_at, handover_at, submitted_at, updated_at
+      ) VALUES (
+        $1::uuid, $2, $3::uuid, $4::uuid, $5::uuid,
+        'SUBMITTED', 'QA Shift Transition',
+        'Sent updated staging timeline and security checklist to client contact.',
+        'Awaiting client UAT confirmation call.',
+        'Keep single sign-on toggle disabled during UAT.',
+        'Confirm UAT feedback before Friday 3 PM.',
+        'None blocking development.',
+        'Escalate billing addendum question if client asks.',
+        NOW() + INTERVAL '2 days', NOW(), NOW(), NOW()
+      )`,
+      [handoverId, handoverCode, params.projectId, outEmp, inEmp],
+    );
+
+    return { handoverId, handoverCode };
+  } finally {
+    await client.end();
+  }
+}
+
 export async function cleanupE2EFixtureByClientPrefix(companyPrefix: string): Promise<void> {
   const client = getDbClient();
   await client.connect();
@@ -268,6 +320,29 @@ export async function cleanupE2EFixtureByClientPrefix(companyPrefix: string): Pr
     if (projectIds.length > 0) {
       await client.query(
         "UPDATE projects SET verified_sales_brief_id = NULL WHERE id = ANY($1::uuid[])",
+        [projectIds],
+      );
+      const handoverRows = await client.query<{ id: string }>(
+        "SELECT id FROM sales_handover_notes WHERE project_id = ANY($1::uuid[])",
+        [projectIds],
+      );
+      const handoverIds = handoverRows.rows.map((r) => r.id);
+      if (handoverIds.length > 0) {
+        await client.query(
+          "DELETE FROM audit_logs WHERE entity_id = ANY($1::uuid[])",
+          [handoverIds],
+        );
+        await client.query(
+          "UPDATE sales_handover_notes SET supersedes_handover_id = NULL WHERE id = ANY($1::uuid[])",
+          [handoverIds],
+        );
+        await client.query(
+          "DELETE FROM sales_handover_notes WHERE id = ANY($1::uuid[])",
+          [handoverIds],
+        );
+      }
+      await client.query(
+        "DELETE FROM client_interactions WHERE project_id = ANY($1::uuid[])",
         [projectIds],
       );
       await client.query(
