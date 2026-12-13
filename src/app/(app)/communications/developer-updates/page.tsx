@@ -1,10 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { PlusIcon } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { PlusIcon, RefreshCwIcon } from "lucide-react";
 import { toast } from "sonner";
 import { PageContainer } from "@/components/layout/page-container";
+import { useAuthorization } from "@/components/providers/auth-session-provider";
+import { EmptyState } from "@/components/shared/empty-state";
+import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { UserAvatar } from "@/components/shared/user-avatar";
@@ -20,57 +23,139 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  DEVELOPER_UPDATES,
-  PROJECTS,
-  getMemberById,
-  getProjectById,
-  type DeveloperUpdate,
-} from "@/data";
-import { formatDate } from "@/lib/utils";
+import { PERMISSION_CODES } from "@/modules/auth";
+import type { ProjectSummaryDto, ProjectUpdateDto } from "@/modules/projects";
+import { formatDateTime } from "@/lib/utils";
+
+const SELECT_CLS =
+  "h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30";
 
 export default function DeveloperUpdatesPage() {
-  const [updates, setUpdates] = useState<DeveloperUpdate[]>(DEVELOPER_UPDATES);
+  const { hasAnyPermission, hasPermission } = useAuthorization();
+  const canPostUpdate = hasAnyPermission([
+    PERMISSION_CODES.DELIVERABLES_SUBMIT,
+    PERMISSION_CODES.TASKS_MANAGE,
+    PERMISSION_CODES.SYSTEM_MANAGE,
+  ]);
+
+  const [updates, setUpdates] = useState<ProjectUpdateDto[]>([]);
+  const [projects, setProjects] = useState<ProjectSummaryDto[]>([]);
+  const [loading, setLoading] = useState(true);
   const [open, setOpen] = useState(false);
-  const [projectId, setProjectId] = useState(PROJECTS[0].id);
+  const [submitting, setSubmitting] = useState(false);
+
+  const [projectId, setProjectId] = useState("");
+  const [title, setTitle] = useState("");
   const [progress, setProgress] = useState("");
   const [completedWork, setCompletedWork] = useState("");
   const [blockers, setBlockers] = useState("");
   const [pendingWork, setPendingWork] = useState("");
+  const [referenceUrl, setReferenceUrl] = useState("");
+  const [reloadNonce, setReloadNonce] = useState(0);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const loadData = useCallback(() => {
+    setLoading(true);
+    setReloadNonce((n) => n + 1);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function fetchUpdates() {
+      try {
+        const scope = hasPermission(PERMISSION_CODES.PROJECTS_READ_ALL) ? "all" : "my";
+        const [updatesRes, projectsRes] = await Promise.all([
+          fetch("/api/project-updates?updateType=DEVELOPER_UPDATE&pageSize=50", {
+            cache: "no-store",
+          }),
+          fetch(`/api/projects?scope=${scope}&pageSize=100`, { cache: "no-store" }),
+        ]);
+        const updatesJson = (await updatesRes.json()) as {
+          data?: { items: ProjectUpdateDto[] };
+          error?: { message?: string };
+        };
+        const projectsJson = (await projectsRes.json()) as {
+          data?: { items: ProjectSummaryDto[] };
+        };
+        if (cancelled) return;
+        if (!updatesRes.ok || !updatesJson.data) {
+          toast.error(updatesJson.error?.message ?? "Failed to load developer updates.");
+          return;
+        }
+        setUpdates(updatesJson.data.items);
+        const projList = projectsJson.data?.items ?? [];
+        setProjects(projList);
+        setProjectId((prev) => prev || projList[0]?.id || "");
+      } catch {
+        if (!cancelled) toast.error("Unable to load developer updates.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+    void fetchUpdates();
+    return () => {
+      cancelled = true;
+    };
+  }, [hasPermission, reloadNonce]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!progress.trim()) {
-      toast.error("Technical progress summary is required.");
+    if (!projectId) {
+      toast.error("Please select a project.");
       return;
     }
-    const created: DeveloperUpdate = {
-      id: `du-${Date.now()}`,
-      projectId,
-      authorId: "emp-fahim",
-      updateDate: "2026-12-08",
-      technicalProgress: progress.trim(),
-      completedWork: completedWork.trim() || "Sprint tasks progressed.",
-      currentBlockers: blockers.trim() || "None.",
-      pendingWork: pendingWork.trim() || "Continue milestone implementation.",
-      supportRequired: blockers.trim() ? "PM review requested." : "None.",
-      hasBlocker: Boolean(blockers.trim() && blockers.trim().toLowerCase() !== "none"),
-    };
-    setUpdates((prev) => [created, ...prev]);
-    setProgress("");
-    setCompletedWork("");
-    setBlockers("");
-    setPendingWork("");
-    setOpen(false);
-    toast.success("Developer update posted in temporary demo state.");
+    if (title.trim().length < 3) {
+      toast.error("Update title must be at least 3 characters.");
+      return;
+    }
+    if (progress.trim().length < 5) {
+      toast.error("Technical progress summary must be at least 5 characters.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const hasBlocker = Boolean(
+        blockers.trim() && blockers.trim().toLowerCase() !== "none",
+      );
+      const response = await fetch(`/api/projects/${projectId}/updates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          updateType: "DEVELOPER_UPDATE",
+          visibility: "INTERNAL",
+          title: title.trim(),
+          content: progress.trim(),
+          hasBlocker,
+          workCompleted: completedWork.trim() || undefined,
+          blockerDetails: hasBlocker ? blockers.trim() : undefined,
+          remainingWork: pendingWork.trim() || undefined,
+          referenceUrl: referenceUrl.trim() || undefined,
+        }),
+      });
+      const json = (await response.json()) as {
+        data?: ProjectUpdateDto;
+        error?: { message?: string };
+      };
+      if (!response.ok || !json.data) {
+        toast.error(json.error?.message ?? "Failed to post developer update.");
+        return;
+      }
+
+      setUpdates((prev) => [json.data!, ...prev]);
+      setTitle("");
+      setProgress("");
+      setCompletedWork("");
+      setBlockers("");
+      setPendingWork("");
+      setReferenceUrl("");
+      setOpen(false);
+      toast.success("Developer technical update saved.");
+    } catch {
+      toast.error("Failed to post developer update.");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -79,97 +164,134 @@ export default function DeveloperUpdatesPage() {
         title="Developer Technical Updates"
         description="Engineering progress reports, completed work, active blockers, and PM support requests."
         actions={
-          <Button size="sm" onClick={() => setOpen(true)}>
-            <PlusIcon className="mr-1.5 size-4" />
-            Post Technical Update
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => void loadData()} disabled={loading}>
+              <RefreshCwIcon className="mr-1.5 size-4" />
+              Refresh
+            </Button>
+            {canPostUpdate ? (
+              <Button size="sm" onClick={() => setOpen(true)} disabled={projects.length === 0}>
+                <PlusIcon className="mr-1.5 size-4" />
+                Post Technical Update
+              </Button>
+            ) : null}
+          </div>
         }
       />
 
-      <div className="space-y-4">
-        {updates.map((upd) => {
-          const author = getMemberById(upd.authorId);
-          const project = getProjectById(upd.projectId);
-          return (
-            <Card key={upd.id}>
-              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
-                <div className="flex items-center gap-2.5">
-                  <UserAvatar member={author} size="sm" />
-                  <div>
-                    <div className="text-sm font-semibold">{author?.name}</div>
-                    <div className="text-xs text-muted-foreground">
-                      {formatDate(upd.updateDate)} ·{" "}
-                      <Link
-                        href={`/projects/${project?.id}`}
-                        className="font-mono font-medium text-primary hover:underline"
-                      >
-                        {project?.projectCode} — {project?.title}
-                      </Link>
+      {loading ? (
+        <LoadingSkeleton rows={4} />
+      ) : updates.length === 0 ? (
+        <EmptyState
+          title="No developer updates recorded yet"
+          description="Technical updates posted by Developers or Project Managers on active projects will appear here."
+        />
+      ) : (
+        <div className="space-y-4">
+          {updates.map((upd) => {
+            const structured = upd.structuredData ?? {};
+            const workDone =
+              typeof structured.workCompleted === "string" ? structured.workCompleted : "—";
+            const blockerText =
+              typeof structured.blockerDetails === "string"
+                ? structured.blockerDetails
+                : upd.hasBlocker
+                  ? "Blocker flagged"
+                  : "None.";
+            const remaining =
+              typeof structured.remainingWork === "string" ? structured.remainingWork : "—";
+            const refLink =
+              typeof structured.referenceUrl === "string" ? structured.referenceUrl : null;
+
+            return (
+              <Card key={upd.id}>
+                <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
+                  <div className="flex items-center gap-2.5">
+                    <UserAvatar name={upd.authorName} size="sm" />
+                    <div>
+                      <div className="text-sm font-semibold">{upd.authorName}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {formatDateTime(upd.createdAt)} ·{" "}
+                        <Link
+                          href={`/projects/${upd.projectId}`}
+                          className="font-mono font-medium text-primary hover:underline"
+                        >
+                          {upd.projectCode ?? "Project"} — {upd.projectTitle ?? ""}
+                        </Link>
+                      </div>
                     </div>
                   </div>
-                </div>
-                {upd.hasBlocker ? (
-                  <StatusBadge status="Blocked" />
-                ) : (
-                  <StatusBadge status="In Progress" />
-                )}
-              </CardHeader>
-              <CardContent className="space-y-2 text-xs">
-                <p className="text-sm font-medium text-foreground">{upd.technicalProgress}</p>
-                <div className="grid grid-cols-1 gap-3 rounded-md bg-muted/40 p-3 md:grid-cols-2 lg:grid-cols-4">
-                  <div>
-                    <span className="font-semibold text-foreground">Completed Work:</span>
-                    <p className="mt-0.5 text-muted-foreground">{upd.completedWork}</p>
+                  <StatusBadge status={upd.hasBlocker ? "Blocked" : "In Progress"} />
+                </CardHeader>
+                <CardContent className="space-y-2 text-xs">
+                  <div className="text-sm font-semibold text-foreground">{upd.title}</div>
+                  <p className="text-sm text-foreground">{upd.content}</p>
+                  <div className="grid grid-cols-1 gap-3 rounded-md bg-muted/40 p-3 md:grid-cols-2 lg:grid-cols-4">
+                    <div>
+                      <span className="font-semibold text-foreground">Completed Work:</span>
+                      <p className="mt-0.5 text-muted-foreground">{workDone}</p>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-foreground">Current Blockers:</span>
+                      <p className="mt-0.5 text-muted-foreground">{blockerText}</p>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-foreground">Pending Work:</span>
+                      <p className="mt-0.5 text-muted-foreground">{remaining}</p>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-foreground">Reference:</span>
+                      <p className="mt-0.5 truncate text-muted-foreground">{refLink ?? "—"}</p>
+                    </div>
                   </div>
-                  <div>
-                    <span className="font-semibold text-foreground">Current Blockers:</span>
-                    <p className="mt-0.5 text-muted-foreground">{upd.currentBlockers}</p>
-                  </div>
-                  <div>
-                    <span className="font-semibold text-foreground">Pending Work:</span>
-                    <p className="mt-0.5 text-muted-foreground">{upd.pendingWork}</p>
-                  </div>
-                  <div>
-                    <span className="font-semibold text-foreground">Support Required:</span>
-                    <p className="mt-0.5 text-muted-foreground">{upd.supportRequired}</p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-      </div>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
 
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Post Developer Technical Update</DialogTitle>
-            <DialogDescription>Temporary demo entry — stored in local UI state.</DialogDescription>
+            <DialogDescription>
+              Saved directly to the project timeline and visible to assigned team &amp; PM.
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-3">
             <Field>
-              <FieldLabel>Project</FieldLabel>
-              <Select value={projectId} onValueChange={(v) => v && setProjectId(v)}>
-                <SelectTrigger>
-                  <SelectValue>
-                    {(() => {
-                      const p = getProjectById(projectId);
-                      return p ? `${p.projectCode} — ${p.title}` : projectId;
-                    })()}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {PROJECTS.map((p) => (
-                    <SelectItem key={p.id} value={p.id}>
-                      {p.projectCode} — {p.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <FieldLabel>Project *</FieldLabel>
+              <select
+                className={SELECT_CLS}
+                value={projectId}
+                onChange={(e) => setProjectId(e.target.value)}
+                required
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.projectCode} — {p.title}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field>
+              <FieldLabel>Update Title *</FieldLabel>
+              <Input
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., Auth module integration complete"
+                required
+              />
             </Field>
             <Field>
               <FieldLabel>Technical Progress Summary *</FieldLabel>
-              <Textarea rows={2} value={progress} onChange={(e) => setProgress(e.target.value)} />
+              <Textarea
+                rows={2}
+                value={progress}
+                onChange={(e) => setProgress(e.target.value)}
+                required
+              />
             </Field>
             <Field>
               <FieldLabel>Completed Work</FieldLabel>
@@ -183,11 +305,21 @@ export default function DeveloperUpdatesPage() {
               <FieldLabel>Pending Work</FieldLabel>
               <Input value={pendingWork} onChange={(e) => setPendingWork(e.target.value)} />
             </Field>
+            <Field>
+              <FieldLabel>Reference URL (PR / Staging Link)</FieldLabel>
+              <Input
+                value={referenceUrl}
+                onChange={(e) => setReferenceUrl(e.target.value)}
+                placeholder="https://..."
+              />
+            </Field>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit">Post Update</Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? "Posting..." : "Post Update"}
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>

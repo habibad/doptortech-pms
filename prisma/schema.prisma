@@ -745,8 +745,12 @@ model Project {
   // Separate Client Approval vs Final Delivery Confirmation (Mandatory Rules)
   clientApprovedAt         DateTime?     @map("client_approved_at") @db.Timestamptz(6)
   clientApprovedById       String?       @map("client_approved_by_contact_id") @db.Uuid
+  clientApprovalStatus     String?       @map("client_approval_status") @db.VarChar(40)
+  clientApprovalReference  String?       @map("client_approval_reference") @db.VarChar(255)
+  clientApprovalNotes      String?       @map("client_approval_notes") @db.Text
   deliveryConfirmedAt      DateTime?     @map("delivery_confirmed_at") @db.Timestamptz(6)
   deliveryConfirmedById    String?       @map("delivery_confirmed_by") @db.Uuid
+  deliveryConfirmationNotes String?      @map("delivery_confirmation_notes") @db.Text
   deliveredAt              DateTime?     @map("delivered_at") @db.Timestamptz(6)
   cancelledAt              DateTime?     @map("cancelled_at") @db.Timestamptz(6)
   createdAt                DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -864,14 +868,18 @@ model ProjectPriorityHistory {
 }
 
 model ScopeChangeRequest {
-  id            String            @id @default(uuid()) @db.Uuid
-  projectId     String            @map("project_id") @db.Uuid
-  requestedById String            @map("requested_by") @db.Uuid
-  reviewedById  String?           @map("reviewed_by") @db.Uuid
-  status        ScopeChangeStatus @default(PENDING_REVIEW)
-  changeReason  String            @map("change_reason") @db.Text
-  requestedAt   DateTime          @default(now()) @map("requested_at") @db.Timestamptz(6)
-  reviewedAt    DateTime?         @map("reviewed_at") @db.Timestamptz(6)
+  id                    String            @id @default(uuid()) @db.Uuid
+  projectId             String            @map("project_id") @db.Uuid
+  requestedById         String            @map("requested_by") @db.Uuid
+  reviewedById          String?           @map("reviewed_by") @db.Uuid
+  status                ScopeChangeStatus @default(PENDING_REVIEW)
+  changeSource          String            @default("CLIENT_REQUEST") @map("change_source") @db.VarChar(60)
+  changeReason          String            @map("change_reason") @db.Text
+  impactSummary         String?           @map("impact_summary") @db.Text
+  reviewNotes           String?           @map("review_notes") @db.Text
+  taskWeightAdjustments Json?             @map("task_weight_adjustments")
+  requestedAt           DateTime          @default(now()) @map("requested_at") @db.Timestamptz(6)
+  reviewedAt            DateTime?         @map("reviewed_at") @db.Timestamptz(6)
 
   project       Project              @relation(fields: [projectId], references: [id], onDelete: Restrict)
   requestedBy   Employee             @relation("ScopeRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
@@ -975,12 +983,17 @@ model Task {
   title              String        @db.VarChar(255)
   description        String        @db.Text
   acceptanceCriteria Json?         @map("acceptance_criteria")
-  priority           PriorityLevel @default(MEDIUM)
-  weight             Decimal       @default(1) @db.Decimal(6, 2)
-  deadline           DateTime      @db.Date
-  progressPercent    Decimal       @default(0) @map("progress_percent") @db.Decimal(5, 2)
-  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  priority                PriorityLevel @default(MEDIUM)
+  weight                  Decimal       @default(1) @db.Decimal(6, 2)
+  deadline                DateTime      @db.Date
+  progressPercent         Decimal       @default(0) @map("progress_percent") @db.Decimal(5, 2)
+  previousProgressPercent Decimal?      @map("previous_progress_percent") @db.Decimal(5, 2)
+  blockerReason           String?       @map("blocker_reason") @db.Text
+  startedAt               DateTime?     @map("started_at") @db.Timestamptz(6)
+  submittedAt             DateTime?     @map("submitted_at") @db.Timestamptz(6)
+  completedAt             DateTime?     @map("completed_at") @db.Timestamptz(6)
+  createdAt               DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   project       Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
   milestone     Milestone?          @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
@@ -991,6 +1004,7 @@ model Task {
   assignments   TaskAssignment[]
   comments      TaskComment[]
   statusHistory TaskStatusHistory[]
+  updates       ProjectUpdate[]
   deliverables  Deliverable[]
 
   @@index([projectId, milestoneId, statusId])
@@ -1115,6 +1129,7 @@ model ClientInteraction {
 model ProjectUpdate {
   id             String            @id @default(uuid()) @db.Uuid
   projectId      String            @map("project_id") @db.Uuid
+  taskId         String?           @map("task_id") @db.Uuid
   authorId       String            @map("author_id") @db.Uuid
   updateType     ProjectUpdateType @map("update_type")
   visibility     UpdateVisibility  @default(INTERNAL)
@@ -1127,9 +1142,11 @@ model ProjectUpdate {
   createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
 
   project Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  task    Task?    @relation(fields: [taskId], references: [id], onDelete: SetNull)
   author  Employee @relation(fields: [authorId], references: [id], onDelete: Restrict)
 
   @@index([projectId, updateType, createdAt(sort: Desc)])
+  @@index([taskId])
   @@map("project_updates")
 }
 
@@ -1152,17 +1169,20 @@ model ProjectActivity {
 }
 
 model ProjectSalesBrief {
-  id                  String   @id @default(uuid()) @db.Uuid
-  projectId           String   @map("project_id") @db.Uuid
-  createdById         String   @map("created_by") @db.Uuid
-  versionNumber       Int      @map("version_number")
-  clientRequirements  String   @map("client_requirements") @db.Text
-  agreedScope         String   @map("agreed_scope") @db.Text
-  agreedBudget        String   @map("agreed_budget") @db.Text
-  clientCommitments   String   @map("client_commitments") @db.Text
-  previousDiscussions String?  @map("previous_discussions") @db.Text
-  importantNotes      String?  @map("important_notes") @db.Text
-  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  id                   String   @id @default(uuid()) @db.Uuid
+  projectId            String   @map("project_id") @db.Uuid
+  createdById          String   @map("created_by") @db.Uuid
+  versionNumber        Int      @map("version_number")
+  clientRequirements   String   @map("client_requirements") @db.Text
+  agreedScope          String   @map("agreed_scope") @db.Text
+  expectedDeliverables String?  @map("expected_deliverables") @db.Text
+  agreedBudget         String   @map("agreed_budget") @db.Text
+  clientCommitments    String   @map("client_commitments") @db.Text
+  previousDiscussions  String?  @map("previous_discussions") @db.Text
+  importantDeadlines   String?  @map("important_deadlines") @db.Text
+  referenceLinks       String?  @map("reference_links") @db.Text
+  importantNotes       String?  @map("important_notes") @db.Text
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
   project           Project   @relation("ProjectSalesBriefs", fields: [projectId], references: [id], onDelete: Restrict)
   createdBy         Employee  @relation(fields: [createdById], references: [id], onDelete: Restrict)
@@ -1204,8 +1224,10 @@ model Deliverable {
   projectId         String            @map("project_id") @db.Uuid
   taskId            String            @map("task_id") @db.Uuid
   submittedById     String            @map("submitted_by") @db.Uuid
+  deliverableType   String            @default("OTHER") @map("deliverable_type") @db.VarChar(60)
   title             String            @db.VarChar(255)
   description       String            @db.Text
+  referenceUrl      String?           @map("reference_url") @db.VarChar(500)
   status            DeliverableStatus @default(SUBMITTED)
   versionNumber     Int               @default(1) @map("version_number")
   submittedAt       DateTime          @default(now()) @map("submitted_at") @db.Timestamptz(6)

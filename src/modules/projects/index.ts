@@ -1,5 +1,3 @@
-export const PROJECTS_MODULE = {
-  id: "projects",
-  name: "Project Creation, Launch & Assignments",
-  status: "foundation",
-} as const;
+export * from "./types/project.types";
+export * from "./validators/project-lifecycle";
+export * from "./validators/project.validators";

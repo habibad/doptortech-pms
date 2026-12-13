@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   BellIcon,
   CheckCheckIcon,
@@ -64,14 +64,42 @@ export function AppHeader({
   const authUser = useAuthSession();
   const {
     role,
+    isPreviewActive,
     setRole,
+    resetRole,
     capabilities,
     currentMember,
     notifications,
     unreadCount,
+    applyNotificationsPayload,
     markNotificationRead,
     markAllNotificationsRead,
   } = useRolePreview();
+  const activePreviewRole = isPreviewActive ? role : (authUser?.roles[0] ?? role);
+  const activeRoleCapabilities = ROLE_PREVIEW_CONFIG[activePreviewRole] ?? capabilities;
+
+  useEffect(() => {
+    if (!authUser) return;
+    let cancelled = false;
+    async function loadNotifications() {
+      try {
+        const res = await fetch("/api/notifications?pageSize=25", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          data?: { items?: Parameters<typeof applyNotificationsPayload>[0]; unreadCount?: number };
+        };
+        if (!cancelled && json.data?.items) {
+          applyNotificationsPayload(json.data.items, json.data.unreadCount);
+        }
+      } catch {
+        // Ignore transient network errors
+      }
+    }
+    void loadNotifications();
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, applyNotificationsPayload]);
   const [quickSearch, setQuickSearch] = useState("");
   const [signingOut, setSigningOut] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
@@ -98,6 +126,7 @@ export function AppHeader({
         return;
       }
       toast.success("Signed out.");
+      resetRole();
       window.location.assign("/login");
     } catch {
       toast.error("Unable to sign out right now.");
@@ -206,7 +235,7 @@ export function AppHeader({
               <Button variant="outline" size="sm" className="gap-1.5 text-xs">
                 <EyeIcon className="size-3.5 text-primary" />
                 <span className="hidden sm:inline">Role:</span>
-                <span className="font-semibold">{capabilities.shortLabel}</span>
+                <span className="font-semibold">{activeRoleCapabilities.shortLabel}</span>
               </Button>
             }
           />
@@ -221,7 +250,7 @@ export function AppHeader({
               <DropdownMenuSeparator />
               {(Object.keys(ROLE_PREVIEW_CONFIG) as PreviewRole[]).map((key) => {
                 const cfg = ROLE_PREVIEW_CONFIG[key];
-                const isSelected = key === role;
+                const isSelected = key === activePreviewRole;
                 return (
                   <DropdownMenuItem
                     key={key}

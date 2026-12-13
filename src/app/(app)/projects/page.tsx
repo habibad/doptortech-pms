@@ -1,14 +1,11 @@
 import { RequirePermissionGuard } from "@/components/auth/require-permission-guard";
-import { ProjectsListView } from "@/components/projects/projects-list-view";
 import { PERMISSION_CODES } from "@/modules/auth";
+import { ProjectsDirectoryView } from "@/modules/projects/components/projects-directory-view";
 
-export default function ProjectsPage() {
+export default function ProjectsListPage() {
   return (
-    <RequirePermissionGuard
-      permission={PERMISSION_CODES.PROJECTS_READ_ALL}
-      description="All-agency project portfolio access requires portfolio visibility permission. Use My Assigned Projects for your active assignments."
-    >
-      <ProjectsListView />
+    <RequirePermissionGuard permission={PERMISSION_CODES.PROJECTS_READ_ALL}>
+      <ProjectsDirectoryView scope="all" />
     </RequirePermissionGuard>
   );
 }

@@ -611,3 +611,493 @@ export async function assertCanMutateQuery(
     throw new ForbiddenError("You are not the assigned Sales Member for this query.");
   }
 }
+
+/**
+ * Enforces Project Manager execution authority on a project (`tasks:manage`).
+ * Non-system-admin actors must be the active `PROJECT_MANAGER` assigned on `projectId`.
+ */
+export async function assertCanManageProjectExecution(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!hasPermission(actor, PERMISSION_CODES.TASKS_MANAGE)) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "project_execution_manage",
+      required: [PERMISSION_CODES.TASKS_MANAGE],
+    });
+    throw new ForbiddenError("Only an authorized Project Manager may manage milestones, tasks, or scope.");
+  }
+
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+    return;
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to manage project execution.");
+  }
+
+  const pmAssignment = await db.projectAssignment.findFirst({
+    where: {
+      projectId,
+      employeeId: actor.employeeId,
+      assignmentRole: "PROJECT_MANAGER",
+      endedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!pmAssignment) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "project_execution_not_pm",
+    });
+    throw new ForbiddenError(
+      "You must be the active Project Manager on this project to manage milestones, tasks, or scope.",
+    );
+  }
+}
+
+/**
+ * Enforces task progress/work mutation authority (`assertCanWorkOnTask`).
+ * - Active Project Manager (holding `tasks:manage`) returns `{ canManageTasks: true }`.
+ * - Assigned Developer (holding `deliverables:submit` + active `TaskAssignment`) returns `{ canManageTasks: false }`.
+ */
+export async function assertCanWorkOnTask(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  taskId: string,
+  audit?: PolicyAuditContext,
+): Promise<{ canManageTasks: boolean; projectId: string }> {
+  const task = await db.task.findUnique({
+    where: { id: taskId },
+    select: { id: true, projectId: true },
+  });
+  if (!task) {
+    throw new NotFoundError("Task not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to update tasks.");
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.TASKS_MANAGE)) {
+    if (hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+      return { canManageTasks: true, projectId: task.projectId };
+    }
+
+    const pmAssignment = await db.projectAssignment.findFirst({
+      where: {
+        projectId: task.projectId,
+        employeeId: actor.employeeId,
+        assignmentRole: "PROJECT_MANAGER",
+        endedAt: null,
+      },
+      select: { id: true },
+    });
+
+    if (pmAssignment) {
+      return { canManageTasks: true, projectId: task.projectId };
+    }
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.DELIVERABLES_SUBMIT)) {
+    const taskAssignment = await db.taskAssignment.findFirst({
+      where: {
+        taskId,
+        employeeId: actor.employeeId,
+        endedAt: null,
+      },
+      select: { id: true },
+    });
+    if (taskAssignment) {
+      return { canManageTasks: false, projectId: task.projectId };
+    }
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "TASK",
+    entityId: taskId,
+    ipAddress: audit?.ipAddress,
+    operation: "task_work_unauthorized",
+  });
+  throw new ForbiddenError("You are not authorized to update progress on this task.");
+}
+
+/**
+ * Enforces Deliverable review authority (`deliverables:review`):
+ * - Submitter cannot approve or review their own deliverable.
+ * - Non-system-admin reviewers must be the active `PROJECT_MANAGER` on the deliverable's project.
+ */
+export async function assertCanReviewDeliverable(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  deliverableId: string,
+  audit?: PolicyAuditContext,
+): Promise<{ projectId: string; taskId: string }> {
+  if (!hasPermission(actor, PERMISSION_CODES.DELIVERABLES_REVIEW)) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "DELIVERABLE",
+      entityId: deliverableId,
+      ipAddress: audit?.ipAddress,
+      operation: "deliverable_review_permission",
+      required: [PERMISSION_CODES.DELIVERABLES_REVIEW],
+    });
+    throw new ForbiddenError("Only an authorized Project Manager or Admin may review deliverables.");
+  }
+
+  const deliverable = await db.deliverable.findUnique({
+    where: { id: deliverableId },
+    select: { id: true, projectId: true, taskId: true, submittedById: true },
+  });
+  if (!deliverable) {
+    throw new NotFoundError("Deliverable not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to review deliverables.");
+  }
+
+  if (deliverable.submittedById === actor.employeeId) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "DELIVERABLE",
+      entityId: deliverableId,
+      ipAddress: audit?.ipAddress,
+      operation: "deliverable_self_review_blocked",
+    });
+    throw new ForbiddenError("Submitters cannot approve or review their own deliverable.");
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+    return { projectId: deliverable.projectId, taskId: deliverable.taskId };
+  }
+
+  const pmAssignment = await db.projectAssignment.findFirst({
+    where: {
+      projectId: deliverable.projectId,
+      employeeId: actor.employeeId,
+      assignmentRole: "PROJECT_MANAGER",
+      endedAt: null,
+    },
+    select: { id: true },
+  });
+  if (!pmAssignment) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "DELIVERABLE",
+      entityId: deliverableId,
+      ipAddress: audit?.ipAddress,
+      operation: "deliverable_review_not_project_pm",
+    });
+    throw new ForbiddenError("You must be the active Project Manager on this project to review deliverables.");
+  }
+
+  return { projectId: deliverable.projectId, taskId: deliverable.taskId };
+}
+
+/**
+ * Enforces Initial Client Sales Brief creation/revision authority (`ProjectSalesBrief`):
+ * Allows active assigned `SALES_MEMBER` / `SALES_MANAGER` on `projectId`, or `system:manage`.
+ */
+export async function assertCanManageSalesBrief(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to prepare Sales Briefs.");
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+    return;
+  }
+
+  const hasSalesAuthority =
+    hasPermission(actor, PERMISSION_CODES.HANDOVERS_SUBMIT) ||
+    hasPermission(actor, PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF) ||
+    hasPermission(actor, PERMISSION_CODES.QUERIES_CREATE);
+
+  if (hasSalesAuthority) {
+    const salesAssignment = await db.projectAssignment.findFirst({
+      where: {
+        projectId,
+        employeeId: actor.employeeId,
+        assignmentRole: { in: ["SALES_MEMBER", "SALES_MANAGER"] },
+        endedAt: null,
+      },
+      select: { id: true },
+    });
+    if (salesAssignment) {
+      return;
+    }
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "PROJECT",
+    entityId: projectId,
+    ipAddress: audit?.ipAddress,
+    operation: "sales_brief_create_unauthorized",
+  });
+  throw new ForbiddenError(
+    "Only the assigned Sales Member, Sales Manager, or Admin may prepare the Sales Brief.",
+  );
+}
+
+/**
+ * Enforces internal Client Approval recording against `ClientContact`.
+ * Strictly rejects Developers and non-project employees without `system:manage`.
+ */
+export async function assertCanRecordClientApproval(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to record client approval.");
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+    return;
+  }
+
+  const hasProjectLeadPerm =
+    hasPermission(actor, PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY) ||
+    hasPermission(actor, PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF) ||
+    hasPermission(actor, PERMISSION_CODES.HANDOVERS_SUBMIT);
+
+  if (hasProjectLeadPerm) {
+    const assignment = await db.projectAssignment.findFirst({
+      where: {
+        projectId,
+        employeeId: actor.employeeId,
+        assignmentRole: { in: ["PROJECT_MANAGER", "SALES_MANAGER", "SALES_MEMBER"] },
+        endedAt: null,
+      },
+      select: { id: true },
+    });
+    if (assignment) {
+      return;
+    }
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "PROJECT",
+    entityId: projectId,
+    ipAddress: audit?.ipAddress,
+    operation: "client_approval_record_unauthorized",
+  });
+  throw new ForbiddenError(
+    "Only an assigned Project Manager, Sales Manager, Sales Member, or Admin may record client approval.",
+  );
+}
+
+/**
+ * Enforces Final Project Delivery Confirmation (`projects:confirm_delivery`).
+ * Strictly distinct from Client Approval and forbidden to Developers/Sales Members.
+ */
+export async function assertCanConfirmDelivery(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!hasPermission(actor, PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY)) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "project_confirm_delivery",
+      required: [PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY],
+    });
+    throw new ForbiddenError("Only an authorized Project Manager or Admin may confirm final delivery.");
+  }
+
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+    return;
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to confirm delivery.");
+  }
+
+  const pmAssignment = await db.projectAssignment.findFirst({
+    where: {
+      projectId,
+      employeeId: actor.employeeId,
+      assignmentRole: "PROJECT_MANAGER",
+      endedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!pmAssignment) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "project_confirm_delivery_not_pm",
+    });
+    throw new ForbiddenError(
+      "You must be the active Project Manager on this project to confirm final delivery.",
+    );
+  }
+}
+
+/**
+ * Enforces ProjectUpdate authoring by role:
+ * - `DEVELOPER_UPDATE`: active PM or assigned Developer on project (or `system:manage`).
+ * - `SALES_UPDATE`: active Sales Manager / Sales Member on project (or `system:manage`).
+ */
+export async function assertCanPostProjectUpdate(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  updateType: "DEVELOPER_UPDATE" | "SALES_UPDATE",
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to post project updates.");
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+    return;
+  }
+
+  const allowedRoles =
+    updateType === "DEVELOPER_UPDATE"
+      ? (["PROJECT_MANAGER", "PRIMARY_DEVELOPER", "SECONDARY_DEVELOPER", "ADDITIONAL_DEVELOPER"] as const)
+      : (["SALES_MANAGER", "SALES_MEMBER"] as const);
+
+  const assignment = await db.projectAssignment.findFirst({
+    where: {
+      projectId,
+      employeeId: actor.employeeId,
+      assignmentRole: { in: [...allowedRoles] },
+      endedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (assignment) {
+    return;
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "PROJECT",
+    entityId: projectId,
+    ipAddress: audit?.ipAddress,
+    operation: `project_update_${updateType.toLowerCase()}_unauthorized`,
+  });
+  throw new ForbiddenError(
+    updateType === "DEVELOPER_UPDATE"
+      ? "Only assigned project Developers or Project Manager may post technical updates."
+      : "Only assigned project Sales Members or Sales Manager may post sales updates.",
+  );
+}
+
+/**
+ * Enforces Scope Change Request proposal authority (PM, Sales Manager, or Sales Member on project, or Admin).
+ */
+export async function assertCanRequestScopeChange(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to request a scope change.");
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+    return;
+  }
+
+  const assignment = await db.projectAssignment.findFirst({
+    where: {
+      projectId,
+      employeeId: actor.employeeId,
+      assignmentRole: { in: ["PROJECT_MANAGER", "SALES_MANAGER", "SALES_MEMBER"] },
+      endedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!assignment) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "scope_change_request_unauthorized",
+    });
+    throw new ForbiddenError(
+      "Only an assigned Project Manager, Sales Manager, Sales Member, or Admin may propose scope changes.",
+    );
+  }
+}

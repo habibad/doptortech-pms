@@ -220,7 +220,10 @@ test.describe("Stage 2.4A CRM & Sales Pipeline End-to-End", () => {
     await page.getByRole("button", { name: "Update Outcome / Notes" }).click();
     await page.getByLabel("Commercial Notes").fill("Signed commercial SOW received.");
     await page.getByRole("button", { name: "Save Deal Update" }).click();
-    await expect(page.getByText("Signed commercial SOW received.")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole("dialog")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByRole("main").getByText("Signed commercial SOW received.")).toBeVisible({
+      timeout: 10_000,
+    });
 
     await page.goto("/sales/deals");
     await expect(page.getByRole("heading", { name: "Deals Pipeline" })).toBeVisible();

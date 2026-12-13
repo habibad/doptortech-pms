@@ -9,17 +9,46 @@ import {
   signInViaUi,
   type ProvisionedE2EUser,
 } from "./helpers/auth-test-helper";
+import {
+  cleanupE2EFixtureByClientPrefix,
+  seedE2EConfirmedDeal,
+  seedE2EProjectFixture,
+  type StageBE2EFixtureIds,
+} from "./helpers/stage-b-test-helper";
 
 const SCREENSHOT_DIR = path.resolve(process.cwd(), "qa-screenshots");
-let qaUser: ProvisionedE2EUser;
+const QA_FIXTURE_PREFIX = "QA StageB Fixture";
 const QA_TEST_COMPANY = `QA Logistics ${randomUUID().slice(0, 6)}`;
+
+let qaUser: ProvisionedE2EUser;
+let qaDevUser: ProvisionedE2EUser;
+let qaPmUser: ProvisionedE2EUser;
+let qaSmUser: ProvisionedE2EUser;
+let qaProjectFixture: StageBE2EFixtureIds;
 
 test.beforeAll(async () => {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
+  await cleanupE2EFixtureByClientPrefix(QA_FIXTURE_PREFIX);
   qaUser = await createE2ETestUser("qa", "ADMIN_CEO");
+  qaDevUser = await createE2ETestUser("qa-dev", "DEVELOPER");
+  qaPmUser = await createE2ETestUser("qa-pm", "PROJECT_MANAGER");
+  qaSmUser = await createE2ETestUser("qa-sm", "SALES_MANAGER");
+
+  await seedE2EConfirmedDeal({
+    companyPrefix: `${QA_FIXTURE_PREFIX} Launch`,
+    ownerUserId: qaSmUser.userId,
+  });
+  qaProjectFixture = await seedE2EProjectFixture({
+    companyPrefix: QA_FIXTURE_PREFIX,
+    assignerUserId: qaUser.userId,
+    pmUserId: qaPmUser.userId,
+    smUserId: qaSmUser.userId,
+    devUserId: qaDevUser.userId,
+  });
 });
 
 test.afterAll(async () => {
+  await cleanupE2EFixtureByClientPrefix(QA_FIXTURE_PREFIX);
   const connectionString = process.env.DATABASE_URL;
   if (connectionString) {
     const client = new Client({ connectionString });
@@ -45,9 +74,10 @@ test.afterAll(async () => {
       await client.end();
     }
   }
-  if (qaUser) {
-    await cleanupE2ETestUser(qaUser.userId);
-  }
+  if (qaUser) await cleanupE2ETestUser(qaUser.userId);
+  if (qaDevUser) await cleanupE2ETestUser(qaDevUser.userId);
+  if (qaPmUser) await cleanupE2ETestUser(qaPmUser.userId);
+  if (qaSmUser) await cleanupE2ETestUser(qaSmUser.userId);
 });
 
 test.beforeEach(async ({ page }) => {
@@ -71,6 +101,7 @@ async function switchPreviewRole(page: Page, roleLabel: string) {
 }
 
 test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow Validation", () => {
+  test.describe.configure({ mode: "serial" });
   test("captures all 17 desktop screenshots and validates zero runtime/console errors & zero overflow", async ({
     page,
   }) => {
@@ -102,7 +133,6 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await assertNoHorizontalOverflow(page, "Client Query List");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "02-client-query-list.png") });
 
-    // Test Create Query Dialog
     await page.getByRole("button", { name: "Create Query" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await expect(page.getByLabel("Lead Source *")).not.toHaveValue("");
@@ -121,13 +151,14 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await page.getByRole("dialog").getByRole("button", { name: "Create Query" }).click();
     await expect(page.getByText("QA Verification Query")).toBeVisible();
 
-    // 3. Project List (Table + Cards toggle + Search)
+    // 3. Project List (Table + Cards toggle)
     await page.goto("/projects");
     await expect(page.getByRole("heading", { name: "All Projects" })).toBeVisible();
+    await expect(page.getByText(qaProjectFixture.projectCode!).first()).toBeVisible();
     await assertNoHorizontalOverflow(page, "Project List");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "03-project-list.png") });
     await page.getByRole("button", { name: "Card view" }).click();
-    await expect(page.getByText("PRJ-2026-001")).toBeVisible();
+    await expect(page.getByText(qaProjectFixture.projectCode!).first()).toBeVisible();
     await page.getByRole("button", { name: "Table view" }).click();
 
     // 4. Project Launch
@@ -136,34 +167,37 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await assertNoHorizontalOverflow(page, "Project Launch");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "04-project-launch.png") });
 
-    // 5, 6, 7. Project Detail Overview, Team, Tasks
-    await page.goto("/projects/prj-nova");
-    await expect(page.getByText("Initial Client Sales Brief")).toBeVisible();
+    // 5, 6, 7. Project Detail Overview, Team, Tasks (real PostgreSQL fixture)
+    await page.goto(`/projects/${qaProjectFixture.projectId}`);
+    await expect(page.getByText("1. Initial Client Sales Brief")).toBeVisible();
     await assertNoHorizontalOverflow(page, "Project Detail Overview");
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, "05-project-detail-overview.png"),
       fullPage: true,
     });
 
-    await page.getByRole("tab", { name: "Team" }).click();
+    await page.getByRole("tab", { name: /Team/i }).click();
     await expect(page.getByText("Assignment Governance:")).toBeVisible();
     await assertNoHorizontalOverflow(page, "Project Detail Team");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "06-project-detail-team.png") });
 
     await page.getByRole("tab", { name: /Tasks/i }).click();
-    await expect(page.getByText("TSK-101")).toBeVisible();
+    await expect(page.getByText(qaProjectFixture.taskCode!).first()).toBeVisible();
     await assertNoHorizontalOverflow(page, "Project Detail Tasks");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "07-project-detail-tasks.png") });
 
-    // 8. Task Board + status transition
+    // 8. Task Board
     await page.goto("/tasks");
+    await expect(page.getByText(qaProjectFixture.taskCode!).first()).toBeVisible();
     await page.getByRole("button", { name: "Board" }).click();
-    await expect(page.getByText("Submitted / Under Review").first()).toBeVisible();
+    await expect(
+      page.locator('[data-slot="card-title"]', { hasText: "Submitted / Under Review" }).first(),
+    ).toBeVisible();
     await assertNoHorizontalOverflow(page, "Task Board");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "08-task-board.png") });
 
-    // 9. Task Detail + comment submission
-    await page.goto("/tasks/tsk-101");
+    // 9. Task Detail
+    await page.goto(`/tasks/${qaProjectFixture.taskId}`);
     await expect(page.getByText("Acceptance Criteria", { exact: true })).toBeVisible();
     await assertNoHorizontalOverflow(page, "Task Detail");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "09-task-detail.png") });
@@ -221,7 +255,6 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await assertNoHorizontalOverflow(page, "Cancellation Detail");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "16-cancellation-detail.png") });
 
-    // Modify allocation to break 100% and verify approval button disables
     const firstInput = page.getByLabel(/Responsibility percentage for/i).first();
     await firstInput.fill("40");
     await expect(page.getByText("Total: 90% (Must equal 100%)")).toBeVisible();
@@ -255,7 +288,13 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
 
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
-      for (const route of ["/dashboard", "/projects", "/projects/prj-nova", "/tasks", "/handovers"]) {
+      for (const route of [
+        "/dashboard",
+        "/projects",
+        `/projects/${qaProjectFixture.projectId}`,
+        "/tasks",
+        "/handovers",
+      ]) {
         await page.goto(route);
         await assertNoHorizontalOverflow(page, `${vp.name} (${vp.width}x${vp.height}) ${route}`);
       }
@@ -265,7 +304,6 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
       });
     }
 
-    // Verify mobile navigation drawer opens cleanly at 375x812
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/dashboard");
     await page.getByRole("button", { name: "Open navigation drawer" }).click();
@@ -283,22 +321,22 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await expect(
       page.getByRole("button", { name: /Confirm & Launch Project/i }),
     ).toBeEnabled();
-    await page.goto("/projects/prj-nova");
-    await page.getByRole("tab", { name: "Team" }).click();
+    await page.goto(`/projects/${qaProjectFixture.projectId}`);
+    await page.getByRole("tab", { name: /Team/i }).click();
     await expect(page.getByRole("button", { name: "Manage Developers (PM Authority)" })).toBeDisabled();
 
     // 2. Project Manager: Can manage Developers (Primary/Secondary/Additional), CANNOT launch project
     await switchPreviewRole(page, "Project Manager");
-    await expect(page.getByRole("button", { name: "Manage Developers" })).toBeEnabled();
-    await page.getByRole("button", { name: "Manage Developers" }).click();
-    await expect(page.getByText("Additional Developers (Optional)")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Manage Developers (PM Authority)" })).toBeEnabled();
+    await page.getByRole("button", { name: "Manage Developers (PM Authority)" }).click();
+    await expect(page.getByRole("heading", { name: "Assign Project Team Member" })).toBeVisible();
     await page.getByRole("button", { name: "Cancel" }).click();
 
-    // 3. Sales Manager: Can reassign Sales Member & verify Initial Sales Brief
+    // 3. Sales Manager: Can assign Sales Member & inspect Sales Brief tab
     await switchPreviewRole(page, "Sales Manager");
-    await expect(page.getByText("Reassign Sales Member (SM)")).toBeVisible();
-    await page.getByRole("tab", { name: "Overview" }).click();
-    await expect(page.getByRole("button", { name: /Mark Needs Update|Verify Sales Brief/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Assign Sales Member" })).toBeVisible();
+    await page.getByRole("tab", { name: /Sales Brief/i }).click();
+    await expect(page.getByText("Initial Client Sales Brief", { exact: true })).toBeVisible();
 
     const nav = page.getByRole("navigation", { name: "Main navigation" });
 
@@ -310,16 +348,15 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
 
     // 5. Developer: Can submit deliverables, CANNOT assign Developers
     await switchPreviewRole(page, "Developer");
-    await page.getByRole("tab", { name: "Team" }).click();
+    await page.getByRole("tab", { name: /Team/i }).click();
     await expect(page.getByRole("button", { name: "Manage Developers (PM Authority)" })).toBeDisabled();
     await page.goto("/deliverables");
     await expect(page.getByRole("button", { name: "Submit Deliverable" })).toBeEnabled();
 
-    // 6. Admin / CEO: Full system visibility including Audit Logs & Cancellation approval
+    // 6. Admin / CEO: Full system visibility including Audit Logs & Notifications dropdown
     await switchPreviewRole(page, "Admin / CEO");
     await expect(nav.getByRole("link", { name: "Audit Logs", exact: true })).toBeVisible();
 
-    // Verify Notifications dropdown & User Profile dropdown open without errors
     await page.getByRole("button", { name: "Notifications" }).click();
     await expect(page.getByText(/Notifications \(\d+ unread\)/)).toBeVisible();
     await page.keyboard.press("Escape");

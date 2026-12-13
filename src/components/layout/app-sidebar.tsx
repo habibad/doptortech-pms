@@ -22,7 +22,7 @@ import { useAuthorization } from "@/components/providers/auth-session-provider";
 import { useRolePreview } from "@/components/providers/role-preview-provider";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { SIDEBAR_NAVIGATION, type NavGroup } from "@/config/navigation";
+import { ROLE_PREVIEW_CONFIG, SIDEBAR_NAVIGATION, type NavGroup } from "@/config/navigation";
 import { cn } from "@/lib/utils";
 
 const GROUP_ICONS: Record<NavGroup["iconName"], typeof LayoutDashboardIcon> = {
@@ -45,8 +45,8 @@ interface AppSidebarProps {
 
 export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
   const pathname = usePathname();
-  const { role, capabilities } = useRolePreview();
-  const { hasPermission, hasAnyPermission } = useAuthorization();
+  const { role, isPreviewActive, capabilities } = useRolePreview();
+  const { user, hasPermission, hasAnyPermission } = useAuthorization();
 
   const visibleGroups = SIDEBAR_NAVIGATION.map((group) => ({
     ...group,
@@ -57,7 +57,11 @@ export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
       if (item.requiredAnyPermissions && !hasAnyPermission(item.requiredAnyPermissions)) {
         return false;
       }
-      return !item.roles || item.roles.includes(role);
+      if (!item.roles) return true;
+      if (!isPreviewActive && user) {
+        return user.roles.some((r) => item.roles!.includes(r));
+      }
+      return item.roles.includes(role);
     }),
   })).filter((group) => group.items.length > 0);
 
@@ -203,7 +207,11 @@ export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
       {/* Active role footer */}
       {!collapsed ? (
         <div className="border-t bg-muted/30 px-3.5 py-2.5 text-xs">
-          <div className="font-medium text-foreground">Preview: {capabilities.label}</div>
+          <div className="font-medium text-foreground">
+            {isPreviewActive
+              ? `Preview: ${capabilities.label}`
+              : `Role: ${(ROLE_PREVIEW_CONFIG[user?.roles[0] ?? role] ?? capabilities).label}`}
+          </div>
           <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
             UI visibility preview only
           </div>

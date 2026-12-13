@@ -91,3 +91,40 @@ export {
   type ClientInteractionRecord,
   type SalesActivityFilters,
 } from "./sales-activity.repository";
+export {
+  findActiveAssignableEmployees,
+  findEligibleLaunchDeals,
+  findPaginatedProjectActivities,
+  findPaginatedProjectUpdates,
+  findPaginatedProjects,
+  findProjectDetailById,
+  PROJECT_DETAIL_SELECT,
+  PROJECT_SUMMARY_SELECT,
+  type ProjectDetailRecord,
+  type ProjectListFilters,
+  type ProjectSummaryRecord,
+} from "./project.repository";
+export {
+  findMilestoneDetailById,
+  findPaginatedMilestones,
+  MILESTONE_SUMMARY_SELECT,
+  type MilestoneListFilters,
+  type MilestoneSummaryRecord,
+} from "./milestone.repository";
+export {
+  findPaginatedTasks,
+  findTaskDetailById,
+  recalculateProjectProgressTx,
+  TASK_DETAIL_SELECT,
+  TASK_SUMMARY_SELECT,
+  type TaskDetailRecord,
+  type TaskListFilters,
+  type TaskSummaryRecord,
+} from "./task.repository";
+export {
+  DELIVERABLE_SUMMARY_SELECT,
+  findDeliverableDetailById,
+  findPaginatedDeliverables,
+  type DeliverableListFilters,
+  type DeliverableSummaryRecord,
+} from "./deliverable.repository";

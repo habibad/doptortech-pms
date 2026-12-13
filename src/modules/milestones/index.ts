@@ -1,5 +1,2 @@
-export const MILESTONES_MODULE = {
-  id: "milestones",
-  name: "Milestone Tracking",
-  status: "foundation",
-} as const;
+export * from "./types/milestone.types";
+export * from "./validators/milestone.validators";

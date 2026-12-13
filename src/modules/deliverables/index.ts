@@ -1,5 +1,2 @@
-export const DELIVERABLES_MODULE = {
-  id: "deliverables",
-  name: "Project Deliverables",
-  status: "foundation",
-} as const;
+export * from "./types/deliverable.types";
+export * from "./validators/deliverable.validators";

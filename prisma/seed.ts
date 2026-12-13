@@ -119,12 +119,12 @@ const TASK_STATUSES = [
   {
     code: "SUBMITTED_UNDER_REVIEW",
     name: "Submitted / Under Review",
-    progressPercent: 85,
+    progressPercent: 80,
     displayOrder: 3,
   },
-  { code: "REVISION_REQUIRED", name: "Revision Required", progressPercent: 65, displayOrder: 4 },
+  { code: "REVISION_REQUIRED", name: "Revision Required", progressPercent: 50, displayOrder: 4 },
   { code: "APPROVED_COMPLETED", name: "Approved / Completed", progressPercent: 100, displayOrder: 5 },
-  { code: "BLOCKED", name: "Blocked", progressPercent: 40, displayOrder: 6 },
+  { code: "BLOCKED", name: "Blocked", progressPercent: 0, displayOrder: 6 },
 ];
 
 const CANCELLATION_REASONS = [
