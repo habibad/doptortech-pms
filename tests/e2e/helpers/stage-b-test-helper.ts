@@ -377,6 +377,8 @@ export async function cleanupE2EFixtureByClientPrefix(companyPrefix: string): Pr
       await client.query("DELETE FROM scope_change_requests WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_activities WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_status_history WHERE project_id = ANY($1::uuid[])", [projectIds]);
+      await client.query("DELETE FROM project_priority_history WHERE project_id = ANY($1::uuid[])", [projectIds]);
+      await client.query("DELETE FROM project_deadline_history WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_assignments WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_services WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_sales_briefs WHERE project_id = ANY($1::uuid[])", [projectIds]);

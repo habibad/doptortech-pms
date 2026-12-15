@@ -405,6 +405,7 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
       toast.success("Project updated.");
       setEditOpen(false);
       setProject(payload.data);
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Network error updating project.");
     } finally {

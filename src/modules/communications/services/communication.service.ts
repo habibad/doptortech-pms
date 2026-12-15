@@ -2,6 +2,12 @@ import "server-only";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { BadRequestError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
+import { emitNotificationEvents } from "@/modules/notifications/services/notification-dispatcher.service";
+import {
+  getActiveUserIdsWithPermission,
+  getProjectAssignedUserIds,
+  getProjectIncludedDeveloperUserIds,
+} from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
   findClientInteractionById,
@@ -162,14 +168,22 @@ export async function createClientCommunication(
   let resolvedQueryId = input.queryId ?? null;
   let resolvedClientId: string | null = null;
   let preferredContactId: string | null = null;
+  let projectMeta: { projectCode: string; title: string } | null = null;
 
   if (resolvedProjectId) {
     const project = await db.project.findUnique({
       where: { id: resolvedProjectId },
-      select: { id: true, clientId: true, deal: { select: { queryId: true } } },
+      select: {
+        id: true,
+        projectCode: true,
+        title: true,
+        clientId: true,
+        deal: { select: { queryId: true } },
+      },
     });
     if (!project) throw new NotFoundError("Project not found.");
     resolvedClientId = project.clientId;
+    projectMeta = { projectCode: project.projectCode, title: project.title };
     if (!resolvedQueryId && project.deal?.queryId) {
       resolvedQueryId = project.deal.queryId;
     }
@@ -255,6 +269,26 @@ export async function createClientCommunication(
           createdAt: now,
         },
       });
+
+      const [assignedUserIds, includedDevIds, adminIds] = await Promise.all([
+        getProjectAssignedUserIds(tx, resolvedProjectId),
+        getProjectIncludedDeveloperUserIds(tx, resolvedProjectId),
+        getActiveUserIdsWithPermission(tx, PERMISSION_CODES.SYSTEM_MANAGE),
+      ]);
+      await emitNotificationEvents(tx, [
+        {
+          recipientUserIds: [...assignedUserIds, ...includedDevIds, ...adminIds],
+          actorUserId: ctx.actor.userId,
+          projectId: resolvedProjectId,
+          eventType: "CLIENT_INTERACTION_RECORDED",
+          title: `Client Interaction Logged (${projectMeta?.projectCode ?? "Project"}): ${input.subject}`,
+          message: `${ctx.actor.name} logged a ${COMMUNICATION_CHANNEL_LABELS[input.channel]} (${input.direction.toLowerCase()}) interaction: ${input.subject}.`,
+          entityType: "CLIENT_INTERACTION",
+          entityId: created.id,
+          actionUrl: `/projects/${resolvedProjectId}`,
+          dedupeKey: "interaction-logged",
+        },
+      ]);
     }
 
     if (resolvedQueryId) {
@@ -409,6 +443,12 @@ export async function createInternalCommunicationNote(
 
   const now = new Date();
   return runInTransaction(db, async (tx) => {
+    const project = await tx.project.findUnique({
+      where: { id: input.projectId },
+      select: { projectCode: true, title: true },
+    });
+    if (!project) throw new NotFoundError("Project not found.");
+
     const created = await tx.projectUpdate.create({
       data: {
         projectId: input.projectId,
@@ -435,6 +475,26 @@ export async function createInternalCommunicationNote(
         createdAt: now,
       },
     });
+
+    const [assignedUserIds, includedDevIds, adminIds] = await Promise.all([
+      getProjectAssignedUserIds(tx, input.projectId),
+      getProjectIncludedDeveloperUserIds(tx, input.projectId),
+      getActiveUserIdsWithPermission(tx, PERMISSION_CODES.SYSTEM_MANAGE),
+    ]);
+    await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: [...assignedUserIds, ...includedDevIds, ...adminIds],
+        actorUserId: ctx.actor.userId,
+        projectId: input.projectId,
+        eventType: "INTERNAL_NOTE_ADDED",
+        title: `Project Communication Note (${project.projectCode}): ${input.title}`,
+        message: `${ctx.actor.name} posted an internal team note on ${project.projectCode} (${project.title}).`,
+        entityType: "PROJECT_UPDATE",
+        entityId: created.id,
+        actionUrl: `/projects/${input.projectId}`,
+        dedupeKey: "internal-note",
+      },
+    ]);
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -535,17 +595,26 @@ export async function getProjectCommunicationTimeline(
   }
 
   for (const h of sources.handovers) {
+    const canReadConfidentialHandover = hasAnyPermission(ctx.actor, [
+      PERMISSION_CODES.HANDOVERS_SUBMIT,
+      PERMISSION_CODES.TASKS_MANAGE,
+      PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+      PERMISSION_CODES.SYSTEM_MANAGE,
+    ]);
+    const handoverBody = canReadConfidentialHandover
+      ? `${h.lastCommunication} | Pending: ${h.pendingActions}`
+      : `Sales responsibility transition (${h.status}): ${h.outgoingEmployee.user.name} → ${h.incomingEmployee.user.name}. Detailed handover remarks are restricted to Sales & PM.`;
     timeline.push({
       id: `handover-${h.id}`,
       kind: "SHIFT_HANDOVER",
       isInternalOnly: true,
       isManuallyRecorded: true,
       title: h.handoverTitle ?? `Shift Handover: ${h.outgoingEmployee.user.name} → ${h.incomingEmployee.user.name}`,
-      body: `${h.lastCommunication} | Pending: ${h.pendingActions}`,
+      body: handoverBody,
       channelOrType: "Shift Handover",
       directionLabel: "Internal",
       occurredAt: (h.submittedAt ?? h.handoverAt).toISOString(),
-      nextFollowUpAt: h.nextFollowUpAt ? h.nextFollowUpAt.toISOString() : null,
+      nextFollowUpAt: canReadConfidentialHandover && h.nextFollowUpAt ? h.nextFollowUpAt.toISOString() : null,
       followUpCompletedAt: h.acknowledgedAt ? h.acknowledgedAt.toISOString() : null,
       actorName: `${h.outgoingEmployee.user.name} → ${h.incomingEmployee.user.name}`,
       actorDesignation: h.outgoingEmployee.designation,

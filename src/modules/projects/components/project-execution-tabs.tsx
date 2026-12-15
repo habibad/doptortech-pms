@@ -151,6 +151,8 @@ export function ProjectExecutionTabs({
   const [updHasBlocker, setUpdHasBlocker] = useState(false);
   const [updWorkDone, setUpdWorkDone] = useState("");
   const [updRemaining, setUpdRemaining] = useState("");
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentingId, setCommentingId] = useState<string | null>(null);
 
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -532,11 +534,41 @@ export function ProjectExecutionTabs({
       }
       toast.success("Project update published.");
       setUpdOpen(false);
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
       onRefresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Network error posting update.");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleAddUpdateComment(updateId: string) {
+    const content = (commentDrafts[updateId] ?? "").trim();
+    if (content.length < 2) {
+      toast.error("Comment must be at least 2 characters.");
+      return;
+    }
+    setCommentingId(updateId);
+    try {
+      const res = await fetch(`/api/project-updates/${updateId}/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      const payload = (await res.json()) as { success: boolean; error?: { message?: string } };
+      if (!res.ok || !payload.success) {
+        toast.error(payload.error?.message ?? "Unable to post comment.");
+        return;
+      }
+      toast.success("Comment posted and project developers notified.");
+      setCommentDrafts((prev) => ({ ...prev, [updateId]: "" }));
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
+      onRefresh();
+    } catch {
+      toast.error("Network error posting comment.");
+    } finally {
+      setCommentingId(null);
     }
   }
 
@@ -981,6 +1013,39 @@ export function ProjectExecutionTabs({
                       By {u.authorName} ({u.authorDesignation})
                       {u.taskCode ? ` · Task ${u.taskCode}` : ""}
                     </div>
+                    {(u.comments?.length ?? 0) > 0 ? (
+                      <div className="space-y-1.5 rounded bg-muted/40 p-2">
+                        {u.comments!.map((c) => (
+                          <div key={c.id} className="text-[11px]">
+                            <span className="font-semibold text-foreground">{c.authorName}:</span>{" "}
+                            <span className="text-muted-foreground">{c.content}</span>
+                            <span className="ml-1.5 text-[10px] text-muted-foreground/80">
+                              ({formatDateTime(c.createdAt)})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                    {!isLocked && (canManageExecution || canPostDevUpdate) ? (
+                      <div className="flex gap-1.5 pt-1">
+                        <Input
+                          value={commentDrafts[u.id] ?? ""}
+                          onChange={(e) =>
+                            setCommentDrafts((prev) => ({ ...prev, [u.id]: e.target.value }))
+                          }
+                          placeholder="Reply or add PM feedback..."
+                          className="h-7 text-xs"
+                        />
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={commentingId === u.id}
+                          onClick={() => void handleAddUpdateComment(u.id)}
+                        >
+                          {commentingId === u.id ? "..." : "Comment"}
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 ))
               )}

@@ -193,6 +193,14 @@ export const projectUpdatesQuerySchema = paginationSchema.extend({
   search: z.string().trim().max(120).optional(),
 });
 
+export const createProjectUpdateCommentSchema = z.object({
+  content: z
+    .string()
+    .trim()
+    .min(2, "Comment must be at least 2 characters.")
+    .max(2000, "Comment cannot exceed 2000 characters."),
+});
+
 export const createScopeChangeSchema = z.object({
   changeSource: z
     .enum(["CLIENT_REQUEST", "INTERNAL_DISCOVERY", "TECHNICAL_ADJUSTMENT"])
@@ -250,6 +258,7 @@ export type VerifySalesBriefInput = z.input<typeof verifySalesBriefSchema>;
 export type RecordClientApprovalInput = z.input<typeof recordClientApprovalSchema>;
 export type ConfirmProjectDeliveryInput = z.input<typeof confirmProjectDeliverySchema>;
 export type CreateProjectUpdateInput = z.input<typeof createProjectUpdateSchema>;
+export type CreateProjectUpdateCommentInput = z.input<typeof createProjectUpdateCommentSchema>;
 export type ProjectUpdatesQueryInput = z.input<typeof projectUpdatesQuerySchema>;
 export type CreateScopeChangeInput = z.input<typeof createScopeChangeSchema>;
 export type ReviewScopeChangeInput = z.input<typeof reviewScopeChangeSchema>;

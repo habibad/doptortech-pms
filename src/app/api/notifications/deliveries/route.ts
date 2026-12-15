@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { getSmtpEnv } from "@/lib/env.server";
 import { jsonError, jsonSuccess } from "@/lib/api-response";
 import { getPrisma } from "@/lib/prisma";
 import { listEmailDeliveries } from "@/modules/notifications/services/notification.service";
@@ -25,7 +26,12 @@ export async function GET(request: Request) {
       page: optionalParam(searchParams.get("page")) as never,
       pageSize: optionalParam(searchParams.get("pageSize")) as never,
     });
-    return withNoStoreHeaders(jsonSuccess(data));
+    return withNoStoreHeaders(
+      jsonSuccess({
+        ...data,
+        smtpConfigured: getSmtpEnv().configured,
+      }),
+    );
   } catch (error) {
     return withNoStoreHeaders(jsonError(error, "api/notifications/deliveries#GET"));
   }

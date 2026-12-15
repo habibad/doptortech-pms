@@ -1054,6 +1054,76 @@ export async function assertCanPostProjectUpdate(
 }
 
 /**
+ * Enforces ProjectUpdate commenting authority:
+ * Admin (`system:manage`), assigned active Project Manager, Sales Manager, or active Developers
+ * included on the project (either project assignment or task assignment).
+ */
+export async function assertCanCommentProjectUpdate(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to comment on project updates.");
+  }
+
+  if (hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+    return;
+  }
+
+  const [projectAssignment, taskAssignment] = await Promise.all([
+    db.projectAssignment.findFirst({
+      where: {
+        projectId,
+        employeeId: actor.employeeId,
+        assignmentRole: {
+          in: [
+            "PROJECT_MANAGER",
+            "SALES_MANAGER",
+            "PRIMARY_DEVELOPER",
+            "SECONDARY_DEVELOPER",
+            "ADDITIONAL_DEVELOPER",
+          ],
+        },
+        endedAt: null,
+      },
+      select: { id: true },
+    }),
+    db.taskAssignment.findFirst({
+      where: {
+        employeeId: actor.employeeId,
+        task: { projectId },
+      },
+      select: { id: true },
+    }),
+  ]);
+
+  if (projectAssignment || taskAssignment) {
+    return;
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "PROJECT",
+    entityId: projectId,
+    ipAddress: audit?.ipAddress,
+    operation: "project_update_comment_unauthorized",
+  });
+  throw new ForbiddenError(
+    "Only assigned Project Managers, Sales Managers, or included Developers may comment on project updates.",
+  );
+}
+
+/**
  * Enforces Scope Change Request proposal authority (PM, Sales Manager, or Sales Member on project, or Admin).
  */
 export async function assertCanRequestScopeChange(

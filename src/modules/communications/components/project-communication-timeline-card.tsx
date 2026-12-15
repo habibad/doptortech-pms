@@ -123,6 +123,7 @@ export function ProjectCommunicationTimelineCard({
       setSummary("");
       setOutcome("");
       setNextFollowUpAt("");
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
       refresh();
       onParentRefresh();
     } catch {

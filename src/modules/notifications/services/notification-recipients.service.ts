@@ -122,6 +122,58 @@ export async function getTaskAssignedUserIds(
 }
 
 /**
+ * Resolves ALL active developer user IDs included on a project — combining active
+ * project-level developer roles (`PRIMARY_DEVELOPER`, `SECONDARY_DEVELOPER`, `ADDITIONAL_DEVELOPER`)
+ * and any developer currently assigned to tasks on that project.
+ */
+export async function getProjectIncludedDeveloperUserIds(
+  db: DbClientLike,
+  projectId: string,
+): Promise<string[]> {
+  const [projectRows, taskRows] = await Promise.all([
+    db.projectAssignment.findMany({
+      where: {
+        projectId,
+        endedAt: null,
+        assignmentRole: {
+          in: ["PRIMARY_DEVELOPER", "SECONDARY_DEVELOPER", "ADDITIONAL_DEVELOPER"],
+        },
+        employee: {
+          isActive: true,
+          user: { isActive: true },
+        },
+      },
+      select: {
+        employee: {
+          select: { userId: true },
+        },
+      },
+    }),
+    db.taskAssignment.findMany({
+      where: {
+        task: { projectId },
+        employee: {
+          isActive: true,
+          user: { isActive: true },
+        },
+      },
+      select: {
+        employee: {
+          select: { userId: true },
+        },
+      },
+    }),
+  ]);
+
+  return Array.from(
+    new Set([
+      ...projectRows.map((r) => r.employee.userId),
+      ...taskRows.map((r) => r.employee.userId),
+    ]),
+  );
+}
+
+/**
  * Resolves the active Sales Member assigned to a ClientQuery (if any).
  */
 export async function getQueryAssignedUserIds(

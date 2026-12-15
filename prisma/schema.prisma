@@ -421,6 +421,7 @@ model Employee {
   uploadedFiles               FileRecord[]
   handledClientInteractions   ClientInteraction[]
   authoredProjectUpdates      ProjectUpdate[]
+  projectUpdateComments       ProjectUpdateComment[]
   performedProjectActivities  ProjectActivity[]
   createdSalesBriefs          ProjectSalesBrief[]
   outgoingHandovers           SalesHandoverNote[]         @relation("HandoverOutgoingEmployee")
@@ -1160,13 +1161,29 @@ model ProjectUpdate {
   structuredData Json?             @map("structured_data")
   createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
 
-  project Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  task    Task?    @relation(fields: [taskId], references: [id], onDelete: SetNull)
-  author  Employee @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  project  Project                @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  task     Task?                  @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  author   Employee               @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  comments ProjectUpdateComment[]
 
   @@index([projectId, updateType, createdAt(sort: Desc)])
   @@index([taskId])
   @@map("project_updates")
+}
+
+model ProjectUpdateComment {
+  id        String   @id @default(uuid()) @db.Uuid
+  updateId  String   @map("update_id") @db.Uuid
+  authorId  String   @map("author_id") @db.Uuid
+  content   String   @db.Text
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  update ProjectUpdate @relation(fields: [updateId], references: [id], onDelete: Cascade)
+  author Employee      @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([updateId, createdAt])
+  @@map("project_update_comments")
 }
 
 model ProjectActivity {

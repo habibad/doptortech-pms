@@ -144,7 +144,7 @@ export function AppHeader({
 
     const intervalId = window.setInterval(() => {
       void checkSummaryAndSync();
-    }, 20_000);
+    }, 10_000);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === "visible") {

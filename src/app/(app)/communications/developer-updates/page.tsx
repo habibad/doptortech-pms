@@ -25,7 +25,11 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { PERMISSION_CODES } from "@/modules/auth";
-import type { ProjectSummaryDto, ProjectUpdateDto } from "@/modules/projects";
+import type {
+  ProjectSummaryDto,
+  ProjectUpdateCommentDto,
+  ProjectUpdateDto,
+} from "@/modules/projects";
 import { formatDateTime } from "@/lib/utils";
 
 const SELECT_CLS =
@@ -53,6 +57,8 @@ export default function DeveloperUpdatesPage() {
   const [pendingWork, setPendingWork] = useState("");
   const [referenceUrl, setReferenceUrl] = useState("");
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [commentingId, setCommentingId] = useState<string | null>(null);
 
   const loadData = useCallback(() => {
     setLoading(true);
@@ -150,11 +156,51 @@ export default function DeveloperUpdatesPage() {
       setPendingWork("");
       setReferenceUrl("");
       setOpen(false);
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
       toast.success("Developer technical update saved.");
     } catch {
       toast.error("Failed to post developer update.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleAddComment = async (updateId: string) => {
+    const content = (commentDrafts[updateId] ?? "").trim();
+    if (content.length < 2) {
+      toast.error("Comment must be at least 2 characters.");
+      return;
+    }
+    setCommentingId(updateId);
+    try {
+      const response = await fetch(`/api/project-updates/${updateId}/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      const json = (await response.json()) as {
+        data?: ProjectUpdateCommentDto;
+        error?: { message?: string };
+      };
+      if (!response.ok || !json.data) {
+        toast.error(json.error?.message ?? "Failed to post comment.");
+        return;
+      }
+      const createdComment = json.data;
+      setUpdates((prev) =>
+        prev.map((item) =>
+          item.id === updateId
+            ? { ...item, comments: [...(item.comments ?? []), createdComment] }
+            : item,
+        ),
+      );
+      setCommentDrafts((prev) => ({ ...prev, [updateId]: "" }));
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
+      toast.success("Comment posted and project developers notified.");
+    } catch {
+      toast.error("Failed to post comment.");
+    } finally {
+      setCommentingId(null);
     }
   };
 
@@ -244,6 +290,45 @@ export default function DeveloperUpdatesPage() {
                       <p className="mt-0.5 truncate text-muted-foreground">{refLink ?? "—"}</p>
                     </div>
                   </div>
+                  {(upd.comments?.length ?? 0) > 0 ? (
+                    <div className="space-y-1.5 rounded-md border bg-muted/20 p-2.5">
+                      <div className="text-[11px] font-semibold text-foreground">
+                        PM &amp; Team Comments ({upd.comments!.length})
+                      </div>
+                      {upd.comments!.map((c) => (
+                        <div key={c.id} className="text-xs">
+                          <span className="font-semibold text-foreground">{c.authorName}</span>{" "}
+                          <span className="text-[11px] text-muted-foreground">
+                            ({c.authorDesignation})
+                          </span>
+                          : <span className="text-foreground">{c.content}</span>
+                          <span className="ml-2 text-[10px] text-muted-foreground">
+                            {formatDateTime(c.createdAt)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                  {canPostUpdate ? (
+                    <div className="flex gap-2 pt-1">
+                      <Input
+                        value={commentDrafts[upd.id] ?? ""}
+                        onChange={(e) =>
+                          setCommentDrafts((prev) => ({ ...prev, [upd.id]: e.target.value }))
+                        }
+                        placeholder="Add PM feedback or developer reply..."
+                        className="h-8 text-xs"
+                      />
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={commentingId === upd.id}
+                        onClick={() => void handleAddComment(upd.id)}
+                      >
+                        {commentingId === upd.id ? "Posting..." : "Comment"}
+                      </Button>
+                    </div>
+                  ) : null}
                 </CardContent>
               </Card>
             );

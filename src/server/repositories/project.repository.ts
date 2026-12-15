@@ -386,6 +386,22 @@ export const PROJECT_DETAIL_SELECT = {
           user: { select: { id: true, name: true, email: true } },
         },
       },
+      comments: {
+        orderBy: [{ createdAt: "asc" as const }],
+        select: {
+          id: true,
+          updateId: true,
+          content: true,
+          createdAt: true,
+          author: {
+            select: {
+              id: true,
+              designation: true,
+              user: { select: { name: true } },
+            },
+          },
+        },
+      },
     },
   },
   activities: {
@@ -677,6 +693,22 @@ export async function findPaginatedProjectUpdates(
             id: true,
             designation: true,
             user: { select: { id: true, name: true, email: true } },
+          },
+        },
+        comments: {
+          orderBy: [{ createdAt: "asc" as const }],
+          select: {
+            id: true,
+            updateId: true,
+            content: true,
+            createdAt: true,
+            author: {
+              select: {
+                id: true,
+                designation: true,
+                user: { select: { name: true } },
+              },
+            },
           },
         },
       },

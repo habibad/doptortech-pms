@@ -241,6 +241,15 @@ export function toProjectDetailDto(
       authorId: u.author.id,
       authorName: u.author.user.name,
       authorDesignation: u.author.designation,
+      comments: u.comments.map((c) => ({
+        id: c.id,
+        updateId: c.updateId,
+        authorId: c.author.id,
+        authorName: c.author.user.name,
+        authorDesignation: c.author.designation,
+        content: c.content,
+        createdAt: c.createdAt.toISOString(),
+      })),
     })),
     activities: record.activities.map((act) => ({
       id: act.id,

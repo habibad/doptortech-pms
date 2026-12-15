@@ -95,6 +95,7 @@ export default function NotificationsPage() {
   const [deliveriesLoading, setDeliveriesLoading] = useState(false);
   const [deliveriesNonce, setDeliveriesNonce] = useState(0);
   const [processingQueue, setProcessingQueue] = useState(false);
+  const [smtpConfigured, setSmtpConfigured] = useState<boolean | null>(null);
 
   const loadNotifications = useCallback(() => {
     setLoading(true);
@@ -172,11 +173,15 @@ export default function NotificationsPage() {
           data?: {
             items: EmailDeliveryDto[];
             counts: { PENDING: number; SENT: number; FAILED: number; SKIPPED: number };
+            smtpConfigured?: boolean;
           };
         };
         if (!cancelled && res.ok && json.success && json.data) {
           setDeliveries(json.data.items);
           setDeliveryCounts(json.data.counts);
+          if (typeof json.data.smtpConfigured === "boolean") {
+            setSmtpConfigured(json.data.smtpConfigured);
+          }
         }
       } catch {
         if (!cancelled) toast.error("Unable to load email delivery logs.");
@@ -587,6 +592,13 @@ export default function NotificationsPage() {
                 </div>
               </CardHeader>
               <CardContent className="space-y-4">
+                {smtpConfigured === false ? (
+                  <div className="rounded-md border border-amber-300 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                    SMTP transport is not configured in <code>.env</code> (<code>SMTP_HOST</code> /{" "}
+                    <code>SMTP_FROM</code> unset). Outbound emails safely record as{" "}
+                    <strong>SKIPPED</strong> until SMTP credentials are provisioned.
+                  </div>
+                ) : null}
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                   <div className="rounded-md border p-2.5 text-xs">
                     <div className="text-muted-foreground">Pending</div>

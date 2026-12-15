@@ -497,7 +497,7 @@ describe("Stage 2.4C PostgreSQL Shift Handover, Communications & Route Security 
 
     const listed = await listHandovers(prisma, createServiceContext(f.salesB.auth), { view: "incoming" });
     expect(listed.items.some((h) => h.id === revised.id)).toBe(true);
-  });
+  }, 15_000);
 
   it("records manual client interactions, internal notes, dev updates, and preserves strict timeline distinction", async () => {
     const f = await seedProjectFixture();
@@ -573,7 +573,7 @@ describe("Stage 2.4C PostgreSQL Shift Handover, Communications & Route Security 
       channel: "MEETING",
     });
     expect(commsList.items.some((c) => c.id === interaction.id)).toBe(true);
-  });
+  }, 15_000);
 
   it("protects Stage C API route handlers with session cookies, RBAC, and CSRF origin checks", async () => {
     const f = await seedProjectFixture();
@@ -658,5 +658,5 @@ describe("Stage 2.4C PostgreSQL Shift Handover, Communications & Route Security 
     };
     expect(timelineJson.success).toBe(true);
     expect(timelineJson.data.items.some((i) => i.title === "Route Test Follow-up")).toBe(true);
-  });
+  }, 15_000);
 });

@@ -218,6 +218,16 @@ export interface ProjectScopeChangeDto {
   }>;
 }
 
+export interface ProjectUpdateCommentDto {
+  id: string;
+  updateId: string;
+  authorId: string;
+  authorName: string;
+  authorDesignation: string;
+  content: string;
+  createdAt: string;
+}
+
 export interface ProjectUpdateDto {
   id: string;
   projectId: string;
@@ -238,6 +248,7 @@ export interface ProjectUpdateDto {
   authorId: string;
   authorName: string;
   authorDesignation: string;
+  comments?: ProjectUpdateCommentDto[];
 }
 
 export interface ProjectActivityDto {

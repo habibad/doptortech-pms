@@ -33,6 +33,7 @@ export {
   assertCanAssignQuerySales,
   assertCanAssignSalesMember,
   assertCanAuthorHandover,
+  assertCanCommentProjectUpdate,
   assertCanConfirmDelivery,
   assertCanLaunchProject,
   assertCanManageProjectExecution,

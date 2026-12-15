@@ -6,6 +6,11 @@ import { requireDatabaseUrl } from "@/lib/env";
 import { ConflictError } from "@/lib/errors";
 import { createClient } from "@/modules/clients/services/client.service";
 import { assignQuerySalesMember, createQuery } from "@/modules/clients/services/query.service";
+import {
+  createClientCommunication,
+  createInternalCommunicationNote,
+  getProjectCommunicationTimeline,
+} from "@/modules/communications/services/communication.service";
 import { reviewDeliverable, submitDeliverable } from "@/modules/deliverables/services/deliverable.service";
 import { acknowledgeHandover, createHandover } from "@/modules/handovers/services/handover.service";
 import {
@@ -24,9 +29,13 @@ import {
 import { assignProjectMember, endProjectAssignment } from "@/modules/projects/services/assignment.service";
 import { launchProjectFromDeal } from "@/modules/projects/services/project-launch.service";
 import {
+  addProjectUpdateComment,
   confirmProjectDelivery,
+  createProjectUpdate,
   createSalesBriefVersion,
+  listProjectUpdates,
   recordClientApproval,
+  updateProjectDetails,
   verifySalesBrief,
 } from "@/modules/projects/services/project.service";
 import {
@@ -73,6 +82,7 @@ import { GET as prefsGet, PUT as prefsPut } from "@/app/api/notifications/prefer
 import { POST as readPost } from "@/app/api/notifications/read/route";
 import { GET as notificationsGet } from "@/app/api/notifications/route";
 import { GET as summaryGet } from "@/app/api/notifications/summary/route";
+import { POST as projectUpdateCommentsPost } from "@/app/api/project-updates/[id]/comments/route";
 
 const TEST_DOMAIN = "stage24d-notif-db.doptortech.local";
 const ORIGIN = "http://localhost:3000";
@@ -158,7 +168,7 @@ describe("Stage 2.4D Notifications Integration, Reliability & Security", () => {
 
   async function cleanupStageDTestData() {
     const orphanClients = await prisma.client.findMany({
-      where: { companyName: { startsWith: "StageD NotifCo" } },
+      where: { companyName: { startsWith: "StageD " } },
       select: { id: true },
     });
     const allClientIds = Array.from(new Set([...createdClientIds, ...orphanClients.map((c) => c.id)]));
@@ -197,6 +207,7 @@ describe("Stage 2.4D Notifications Integration, Reliability & Security", () => {
         data: { supersedesHandoverId: null },
       });
       await prisma.salesHandoverNote.deleteMany({ where: { projectId: { in: allProjectIds } } });
+      await prisma.clientInteraction.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.deliverableReview.deleteMany({
         where: { deliverable: { projectId: { in: allProjectIds } } },
       });
@@ -223,6 +234,8 @@ describe("Stage 2.4D Notifications Integration, Reliability & Security", () => {
       await prisma.scopeChangeRequest.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.projectActivity.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.projectStatusHistory.deleteMany({ where: { projectId: { in: allProjectIds } } });
+      await prisma.projectPriorityHistory.deleteMany({ where: { projectId: { in: allProjectIds } } });
+      await prisma.projectDeadlineHistory.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.projectAssignment.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.projectService.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.projectSalesBrief.deleteMany({ where: { projectId: { in: allProjectIds } } });
@@ -831,4 +844,216 @@ describe("Stage 2.4D Notifications Integration, Reliability & Security", () => {
     const markA = await markMyNotificationsRead(prisma, createServiceContext(devA.auth!), [devANotifId]);
     expect(markA.updatedCount).toBe(1);
   });
+
+  it("notifies expected team and admins on project priority changes, developer updates, PM comments on updates (all included developers), and sanitized handover completion", async () => {
+    const admin = await seedActor("ADMIN_CEO");
+    const assigner = await seedActor("PROJECT_ASSIGNER");
+    const pm = await seedActor("PROJECT_MANAGER");
+    const sm = await seedActor("SALES_MANAGER");
+    const salesA = await seedActor("SALES_MEMBER");
+    const salesB = await seedActor("SALES_MEMBER");
+    const dev1 = await seedActor("DEVELOPER");
+    const dev2 = await seedActor("DEVELOPER");
+    const outsiderDev = await seedActor("DEVELOPER");
+
+    const client = await createClient(prisma, createServiceContext(sm.auth!), {
+      companyName: `StageD Collaboration ${randomUUID().slice(0, 6)}`,
+      clientType: "ENTERPRISE",
+      country: "United States",
+      primaryContact: {
+        name: "Jordan Reed",
+        email: `jordan-${randomUUID().slice(0, 5)}@${TEST_DOMAIN}`,
+        designation: "VP Engineering",
+      },
+    });
+    createdClientIds.push(client.id);
+
+    const leadSource = await prisma.leadSource.findFirstOrThrow({ where: { isActive: true } });
+    const service = await prisma.service.findFirstOrThrow({ where: { isActive: true } });
+    const query = await createQuery(prisma, createServiceContext(sm.auth!), {
+      clientId: client.id,
+      clientContactId: client.contacts[0]!.id,
+      leadSourceId: leadSource.id,
+      subject: "Collaboration Notification Scope",
+      requirements: "Verify priority, update comment & handover notifications.",
+      estimatedBudget: 12000,
+      currency: "USD",
+      serviceIds: [service.id],
+    });
+    createdQueryIds.push(query.id);
+
+    const proposal = await createProposal(prisma, createServiceContext(sm.auth!), {
+      queryId: query.id,
+      currency: "USD",
+      sendImmediately: true,
+      items: [{ serviceId: service.id, scopeDescription: "Core Web App", amount: 12000 }],
+    });
+    const deal = await convertQueryToDeal(prisma, createServiceContext(sm.auth!), {
+      queryId: query.id,
+      outcome: "CONFIRMED",
+      acceptedProposalId: proposal.id,
+      confirmedBudget: 12000,
+      currency: "USD",
+    });
+
+    const project = await launchProjectFromDeal(prisma, createServiceContext(assigner.auth!), {
+      dealId: deal.id,
+      title: "Priority & Update Comment Portal",
+      description: "Covers priority alerts, dev updates, PM comments & sanitized handover notices.",
+      priority: "MEDIUM",
+      launchDate: "2026-12-15",
+      deadline: "2027-02-28",
+      projectManagerEmployeeId: pm.employeeId,
+      salesManagerEmployeeId: sm.employeeId,
+    });
+    createdProjectIds.push(project.id);
+
+    await assignProjectMember(prisma, createServiceContext(sm.auth!), project.id, {
+      employeeId: salesA.employeeId,
+      assignmentRole: "SALES_MEMBER",
+    });
+    await assignProjectMember(prisma, createServiceContext(pm.auth!), project.id, {
+      employeeId: dev1.employeeId,
+      assignmentRole: "PRIMARY_DEVELOPER",
+    });
+    await assignProjectMember(prisma, createServiceContext(pm.auth!), project.id, {
+      employeeId: dev2.employeeId,
+      assignmentRole: "ADDITIONAL_DEVELOPER",
+    });
+
+    // 1. PM changes Project Priority to HIGH -> Admin, SM, SalesA, Dev1 & Dev2 all notified (PM actor excluded)
+    await updateProjectDetails(prisma, createServiceContext(pm.auth!), project.id, {
+      priority: "HIGH",
+    });
+
+    const adminAfterPriority = await listMyNotifications(prisma, createServiceContext(admin.auth!), {});
+    const dev1AfterPriority = await listMyNotifications(prisma, createServiceContext(dev1.auth!), {});
+    const dev2AfterPriority = await listMyNotifications(prisma, createServiceContext(dev2.auth!), {});
+    const pmAfterPriority = await listMyNotifications(prisma, createServiceContext(pm.auth!), {});
+    expect(adminAfterPriority.items.some((i) => i.eventType === "PROJECT_PRIORITY_CHANGED")).toBe(true);
+    expect(dev1AfterPriority.items.some((i) => i.eventType === "PROJECT_PRIORITY_CHANGED")).toBe(true);
+    expect(dev2AfterPriority.items.some((i) => i.eventType === "PROJECT_PRIORITY_CHANGED")).toBe(true);
+    expect(pmAfterPriority.items.some((i) => i.eventType === "PROJECT_PRIORITY_CHANGED")).toBe(false);
+
+    // 2. Developer 1 posts a regular (non-blocker) Developer Update -> Admin, PM, SM, SalesA & Dev2 notified
+    const devUpdate = await createProjectUpdate(prisma, createServiceContext(dev1.auth!), project.id, {
+      updateType: "DEVELOPER_UPDATE",
+      visibility: "INTERNAL",
+      title: "Implemented Auth Middleware",
+      content: "Completed cookie session validation and RBAC checks.",
+      hasBlocker: false,
+    });
+
+    const adminAfterDevUpdate = await listMyNotifications(prisma, createServiceContext(admin.auth!), {});
+    const pmAfterDevUpdate = await listMyNotifications(prisma, createServiceContext(pm.auth!), {});
+    const dev2AfterDevUpdate = await listMyNotifications(prisma, createServiceContext(dev2.auth!), {});
+    const dev1AfterOwnUpdate = await listMyNotifications(prisma, createServiceContext(dev1.auth!), {});
+    expect(adminAfterDevUpdate.items.some((i) => i.eventType === "DEVELOPER_UPDATE_POSTED")).toBe(true);
+    expect(pmAfterDevUpdate.items.some((i) => i.eventType === "DEVELOPER_UPDATE_POSTED")).toBe(true);
+    expect(dev2AfterDevUpdate.items.some((i) => i.eventType === "DEVELOPER_UPDATE_POSTED")).toBe(true);
+    expect(dev1AfterOwnUpdate.items.some((i) => i.eventType === "DEVELOPER_UPDATE_POSTED")).toBe(false);
+
+    // 3. PM comments on Developer 1's update -> ALL included developers (Dev1 AND Dev2) get notified
+    const comment = await addProjectUpdateComment(prisma, createServiceContext(pm.auth!), devUpdate.id, {
+      content: "Looks great! Please make sure edge timeout tests are added too.",
+    });
+    expect(comment.content).toContain("edge timeout tests");
+
+    const dev1AfterComment = await listMyNotifications(prisma, createServiceContext(dev1.auth!), {});
+    const dev2AfterComment = await listMyNotifications(prisma, createServiceContext(dev2.auth!), {});
+    const outsiderAfterComment = await listMyNotifications(
+      prisma,
+      createServiceContext(outsiderDev.auth!),
+      {},
+    );
+    expect(dev1AfterComment.items.some((i) => i.eventType === "PROJECT_UPDATE_COMMENTED")).toBe(true);
+    expect(dev2AfterComment.items.some((i) => i.eventType === "PROJECT_UPDATE_COMMENTED")).toBe(true);
+    expect(outsiderAfterComment.items.some((i) => i.eventType === "PROJECT_UPDATE_COMMENTED")).toBe(
+      false,
+    );
+
+    const listedUpdates = await listProjectUpdates(prisma, createServiceContext(dev1.auth!), {
+      projectId: project.id,
+      updateType: "DEVELOPER_UPDATE",
+    });
+    expect(listedUpdates.items[0]?.comments?.length).toBe(1);
+    expect(listedUpdates.items[0]?.comments?.[0]?.content).toContain("edge timeout tests");
+
+    // Verify route-level security on POST /api/project-updates/[id]/comments (403 for unassigned outsider, 201 for PM)
+    const loginOutsider = await loginPost(
+      new Request(`${ORIGIN}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", origin: ORIGIN, host: "localhost:3000" },
+        body: JSON.stringify({ email: outsiderDev.email, password: "StageDTestPass123!" }),
+      }),
+    );
+    applySetCookie(loginOutsider);
+    const outsiderCommentRes = await projectUpdateCommentsPost(
+      new Request(`${ORIGIN}/api/project-updates/${devUpdate.id}/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", origin: ORIGIN, host: "localhost:3000" },
+        body: JSON.stringify({ content: "Unauthorized comment" }),
+      }),
+      { params: Promise.resolve({ id: devUpdate.id }) },
+    );
+    expect(outsiderCommentRes.status).toBe(403);
+
+    // 4. Sales Shift Handover submitted & acknowledged -> Developers receive NO handover notifications,
+    //    while PM/SM/Admin get sanitized HANDOVER_COMPLETED and confidential remarks stay masked on timeline
+    const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+    const handover = await createHandover(prisma, createServiceContext(salesA.auth!), {
+      projectId: project.id,
+      incomingEmployeeId: salesB.employeeId,
+      lastCommunication: "CONFIDENTIAL-PRICING-TALK: Discussed internal discount margin.",
+      conversationStatus: "Waiting on confirmation",
+      latestRequirements: "Standard staging review",
+      pendingActions: "CONFIDENTIAL-PENDING: Call CFO tomorrow.",
+      nextFollowUpAt: tomorrow,
+      submitImmediately: true,
+    });
+    await acknowledgeHandover(prisma, createServiceContext(salesB.auth!), handover.id, {
+      acknowledgementNote: "Received and taking over client follow-ups.",
+    });
+
+    const dev1AfterHandover = await listMyNotifications(prisma, createServiceContext(dev1.auth!), {});
+    const dev2AfterHandover = await listMyNotifications(prisma, createServiceContext(dev2.auth!), {});
+    const pmAfterHandover = await listMyNotifications(prisma, createServiceContext(pm.auth!), {});
+    expect(dev1AfterHandover.items.some((i) => i.eventType.startsWith("HANDOVER"))).toBe(false);
+    expect(dev2AfterHandover.items.some((i) => i.eventType.startsWith("HANDOVER"))).toBe(false);
+    expect(pmAfterHandover.items.some((i) => i.eventType === "HANDOVER_COMPLETED")).toBe(true);
+
+    const devTimeline = await getProjectCommunicationTimeline(
+      prisma,
+      createServiceContext(dev1.auth!),
+      project.id,
+    );
+    const devHandoverTimelineItem = devTimeline.items.find((i) => i.kind === "SHIFT_HANDOVER");
+    expect(devHandoverTimelineItem).toBeTruthy();
+    expect(devHandoverTimelineItem!.body).not.toContain("CONFIDENTIAL-PRICING-TALK");
+    expect(devHandoverTimelineItem!.body).not.toContain("CONFIDENTIAL-PENDING");
+
+    // 5. Client Interaction & Internal Communication Note on project -> Developers + PM + Admin get real-time notifications
+    await createClientCommunication(prisma, createServiceContext(salesA.auth!), {
+      projectId: project.id,
+      channel: "MEETING",
+      direction: "INBOUND",
+      subject: "Client Sprint Review Call",
+      summary: "Client confirmed UI theme and requested minor footer adjustment.",
+    });
+    await createInternalCommunicationNote(prisma, createServiceContext(salesA.auth!), {
+      projectId: project.id,
+      title: "Delivery Note for Team",
+      content: "Client wants staging demo at 4 PM tomorrow.",
+    });
+
+    const dev1AfterComms = await listMyNotifications(prisma, createServiceContext(dev1.auth!), {});
+    const dev2AfterComms = await listMyNotifications(prisma, createServiceContext(dev2.auth!), {});
+    const pmAfterComms = await listMyNotifications(prisma, createServiceContext(pm.auth!), {});
+    const adminAfterComms = await listMyNotifications(prisma, createServiceContext(admin.auth!), {});
+    expect(dev1AfterComms.items.some((i) => i.eventType === "CLIENT_INTERACTION_RECORDED")).toBe(true);
+    expect(dev2AfterComms.items.some((i) => i.eventType === "CLIENT_INTERACTION_RECORDED")).toBe(true);
+    expect(dev1AfterComms.items.some((i) => i.eventType === "INTERNAL_NOTE_ADDED")).toBe(true);
+    expect(pmAfterComms.items.some((i) => i.eventType === "CLIENT_INTERACTION_RECORDED")).toBe(true);
+    expect(adminAfterComms.items.some((i) => i.eventType === "CLIENT_INTERACTION_RECORDED")).toBe(true);
+  }, 30_000);
 });

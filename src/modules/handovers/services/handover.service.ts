@@ -6,7 +6,12 @@ import { idSchema, parseOrThrow } from "@/lib/validations";
 import {
   dispatchQueuedEmailsSafely,
   emitNotificationEvents,
+  type NotificationDispatchEvent,
 } from "@/modules/notifications/services/notification-dispatcher.service";
+import {
+  getActiveUserIdsWithPermission,
+  getProjectAssignedUserIds,
+} from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
   findHandoverById,
@@ -688,7 +693,15 @@ export async function acknowledgeHandover(
       },
     });
 
-    const emitted = await emitNotificationEvents(tx, [
+    const [teamUserIds, adminUserIds] = await Promise.all([
+      getProjectAssignedUserIds(tx, existing.projectId, [
+        "PROJECT_MANAGER",
+        "SALES_MANAGER",
+      ]),
+      getActiveUserIdsWithPermission(tx, PERMISSION_CODES.SYSTEM_MANAGE),
+    ]);
+
+    const events: NotificationDispatchEvent[] = [
       {
         recipientUserIds: [existing.outgoingEmployee.userId],
         actorUserId: ctx.actor.userId,
@@ -701,7 +714,24 @@ export async function acknowledgeHandover(
         actionUrl: `/handovers/${handoverId}`,
         dedupeKey: "acknowledged",
       },
-    ]);
+      {
+        // Sanitized notice for PM / Sales Manager / Admin only — Developers are NOT notified on sales shift handovers.
+        recipientUserIds: [...teamUserIds, ...adminUserIds].filter(
+          (id) => id !== existing.outgoingEmployee.userId,
+        ),
+        actorUserId: ctx.actor.userId,
+        projectId: existing.projectId,
+        eventType: "HANDOVER_COMPLETED",
+        title: `Sales Shift Handover Completed: ${existing.project.projectCode}`,
+        message: `Sales point-of-contact for ${existing.project.projectCode} (${existing.project.title}) transitioned from ${existing.outgoingEmployee.user.name} to ${ctx.actor.name}.`,
+        entityType: "PROJECT",
+        entityId: existing.projectId,
+        actionUrl: `/projects/${existing.projectId}`,
+        dedupeKey: `handover-completed-${handoverId}`,
+      },
+    ];
+
+    const emitted = await emitNotificationEvents(tx, events);
     queuedEmailIds = emitted.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {

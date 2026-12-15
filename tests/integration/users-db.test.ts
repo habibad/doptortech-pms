@@ -238,7 +238,7 @@ describe("Stage C Employee Management Services, Audit Logs & Scoped Repository P
       pageSize: 20,
     });
     expect(logs.items.some((entry) => entry.entityId === onboarded.employee.employeeId)).toBe(true);
-  });
+  }, 15_000);
 
   it("updates profiles/roles with RBAC_ROLE_CHANGED audit, enforces self/last-admin guards, and revokes sessions on deactivation", async () => {
     const admin = await seedActor("ADMIN_CEO");

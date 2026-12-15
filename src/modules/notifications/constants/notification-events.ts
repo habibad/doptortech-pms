@@ -6,6 +6,8 @@ export const NOTIFICATION_EVENT_TYPES = [
   "DEAL_CONFIRMED",
   "DEAL_LOST",
   "PROJECT_LAUNCHED",
+  "PROJECT_PRIORITY_CHANGED",
+  "PROJECT_UPDATED",
   "PROJECT_MANAGER_ASSIGNED",
   "SALES_MANAGER_ASSIGNED",
   "PRIMARY_DEVELOPER_ASSIGNED",
@@ -32,6 +34,11 @@ export const NOTIFICATION_EVENT_TYPES = [
   "SALES_BRIEF_VERIFIED",
   "CLIENT_APPROVAL_RECORDED",
   "PROJECT_BLOCKER_REPORTED",
+  "DEVELOPER_UPDATE_POSTED",
+  "SALES_UPDATE_POSTED",
+  "PROJECT_UPDATE_COMMENTED",
+  "CLIENT_INTERACTION_RECORDED",
+  "INTERNAL_NOTE_ADDED",
   "SCOPE_CHANGE_REQUESTED",
   "SCOPE_CHANGE_APPROVED",
   "SCOPE_CHANGE_REJECTED",
@@ -41,6 +48,7 @@ export const NOTIFICATION_EVENT_TYPES = [
   "HANDOVER_REJECTED",
   "HANDOVER_CANCELLED",
   "HANDOVER_REVISED",
+  "HANDOVER_COMPLETED",
 ] as const;
 
 export type NotificationEventType = (typeof NOTIFICATION_EVENT_TYPES)[number];
@@ -100,6 +108,18 @@ export const NOTIFICATION_EVENT_META: Record<NotificationEventType, Notification
     label: "Project Launched",
     preferenceGroup: "ASSIGNMENTS",
     emailEligible: true,
+    mandatoryInApp: true,
+  },
+  PROJECT_PRIORITY_CHANGED: {
+    label: "Project Priority Changed",
+    preferenceGroup: "GENERAL",
+    emailEligible: true,
+    mandatoryInApp: true,
+  },
+  PROJECT_UPDATED: {
+    label: "Project Details Updated",
+    preferenceGroup: "GENERAL",
+    emailEligible: false,
     mandatoryInApp: true,
   },
   PROJECT_MANAGER_ASSIGNED: {
@@ -258,6 +278,36 @@ export const NOTIFICATION_EVENT_META: Record<NotificationEventType, Notification
     emailEligible: true,
     mandatoryInApp: true,
   },
+  DEVELOPER_UPDATE_POSTED: {
+    label: "Developer Update Posted",
+    preferenceGroup: "TASKS_DELIVERABLES",
+    emailEligible: false,
+    mandatoryInApp: true,
+  },
+  SALES_UPDATE_POSTED: {
+    label: "Sales Update Posted",
+    preferenceGroup: "GENERAL",
+    emailEligible: false,
+    mandatoryInApp: true,
+  },
+  PROJECT_UPDATE_COMMENTED: {
+    label: "Comment on Project Update",
+    preferenceGroup: "TASKS_DELIVERABLES",
+    emailEligible: true,
+    mandatoryInApp: true,
+  },
+  CLIENT_INTERACTION_RECORDED: {
+    label: "Client Interaction Recorded",
+    preferenceGroup: "GENERAL",
+    emailEligible: false,
+    mandatoryInApp: true,
+  },
+  INTERNAL_NOTE_ADDED: {
+    label: "Internal Communication Note",
+    preferenceGroup: "GENERAL",
+    emailEligible: false,
+    mandatoryInApp: true,
+  },
   SCOPE_CHANGE_REQUESTED: {
     label: "Scope Change Requested",
     preferenceGroup: "TASKS_DELIVERABLES",
@@ -310,6 +360,12 @@ export const NOTIFICATION_EVENT_META: Record<NotificationEventType, Notification
     label: "Handover Revision Submitted",
     preferenceGroup: "HANDOVERS",
     emailEligible: true,
+    mandatoryInApp: true,
+  },
+  HANDOVER_COMPLETED: {
+    label: "Sales Shift Handover Completed",
+    preferenceGroup: "HANDOVERS",
+    emailEligible: false,
     mandatoryInApp: true,
   },
 };

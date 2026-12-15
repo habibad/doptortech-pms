@@ -7,7 +7,11 @@ import {
   emitNotificationEvents,
   type NotificationDispatchEvent,
 } from "@/modules/notifications/services/notification-dispatcher.service";
-import { getProjectAssignedUserIds } from "@/modules/notifications/services/notification-recipients.service";
+import {
+  getActiveUserIdsWithPermission,
+  getProjectAssignedUserIds,
+  getProjectIncludedDeveloperUserIds,
+} from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
   findActiveAssignableEmployees,
@@ -20,6 +24,7 @@ import {
 } from "@/server/repositories";
 import {
   assertCanAccessProject,
+  assertCanCommentProjectUpdate,
   assertCanConfirmDelivery,
   assertCanManageProjectExecution,
   assertCanManageSalesBrief,
@@ -37,11 +42,13 @@ import type {
   ProjectActivityDto,
   ProjectDetailDto,
   ProjectSummaryDto,
+  ProjectUpdateCommentDto,
   ProjectUpdateDto,
 } from "../types/project.types";
 import { isValidProjectStatusTransition } from "../validators/project-lifecycle";
 import {
   confirmProjectDeliverySchema,
+  createProjectUpdateCommentSchema,
   createProjectUpdateSchema,
   createSalesBriefSchema,
   projectListQuerySchema,
@@ -50,6 +57,7 @@ import {
   updateProjectSchema,
   verifySalesBriefSchema,
   type ConfirmProjectDeliveryInput,
+  type CreateProjectUpdateCommentInput,
   type CreateProjectUpdateInput,
   type CreateSalesBriefInput,
   type ProjectListQueryInput,
@@ -138,6 +146,7 @@ export async function updateProjectDetails(
     where: { id: projectId },
     select: {
       id: true,
+      projectCode: true,
       title: true,
       description: true,
       priority: true,
@@ -173,7 +182,16 @@ export async function updateProjectDetails(
   }
 
   const now = new Date();
+  let queuedEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
+    const effectiveTitle = input.title ?? existing.title;
+    const priorityChanged = Boolean(input.priority && input.priority !== existing.priority);
+    const statusChanged = Boolean(input.status && input.status !== existing.status);
+    const deadlineChanged = Boolean(
+      input.deadline &&
+        input.deadline.toISOString().slice(0, 10) !== existing.deadline.toISOString().slice(0, 10),
+    );
+
     await tx.project.update({
       where: { id: projectId },
       data: {
@@ -185,7 +203,7 @@ export async function updateProjectDetails(
       },
     });
 
-    if (input.status && input.status !== existing.status) {
+    if (statusChanged && input.status) {
       await tx.projectStatusHistory.create({
         data: {
           projectId,
@@ -198,7 +216,7 @@ export async function updateProjectDetails(
       });
     }
 
-    if (input.priority && input.priority !== existing.priority) {
+    if (priorityChanged && input.priority) {
       await tx.projectPriorityHistory.create({
         data: {
           projectId,
@@ -210,10 +228,7 @@ export async function updateProjectDetails(
       });
     }
 
-    if (
-      input.deadline &&
-      input.deadline.toISOString().slice(0, 10) !== existing.deadline.toISOString().slice(0, 10)
-    ) {
+    if (deadlineChanged && input.deadline) {
       await tx.projectDeadlineHistory.create({
         data: {
           projectId,
@@ -233,16 +248,65 @@ export async function updateProjectDetails(
         eventType: "PROJECT_UPDATED",
         entityType: "PROJECT",
         entityId: projectId,
-        description: `Updated project settings${input.status && input.status !== existing.status ? ` (status -> ${input.status})` : ""}.`,
+        description: `Updated project settings${priorityChanged ? ` (priority: ${existing.priority} → ${input.priority})` : ""}${statusChanged ? ` (status → ${input.status})` : ""}.`,
         createdAt: now,
       },
     });
+
+    if (priorityChanged || statusChanged || deadlineChanged) {
+      const [assignedUserIds, adminUserIds] = await Promise.all([
+        getProjectAssignedUserIds(tx, projectId),
+        getActiveUserIdsWithPermission(tx, PERMISSION_CODES.SYSTEM_MANAGE),
+      ]);
+      const recipients = [...assignedUserIds, ...adminUserIds];
+      const projectEvents: NotificationDispatchEvent[] = [];
+
+      if (priorityChanged && input.priority) {
+        projectEvents.push({
+          recipientUserIds: recipients,
+          actorUserId: ctx.actor.userId,
+          projectId,
+          eventType: "PROJECT_PRIORITY_CHANGED",
+          title: `Priority Updated (${existing.priority} → ${input.priority}): ${existing.projectCode}`,
+          message: `${ctx.actor.name} changed project priority of ${existing.projectCode} (${effectiveTitle}) from ${existing.priority} to ${input.priority}.`,
+          entityType: "PROJECT",
+          entityId: projectId,
+          actionUrl: `/projects/${projectId}`,
+          dedupeKey: `priority-${input.priority}-${now.getTime()}`,
+        });
+      }
+
+      if (statusChanged || deadlineChanged) {
+        const changes: string[] = [];
+        if (statusChanged && input.status) {
+          changes.push(`status: ${existing.status} → ${input.status}`);
+        }
+        if (deadlineChanged && input.deadline) {
+          changes.push(`deadline: ${input.deadline.toISOString().slice(0, 10)}`);
+        }
+        projectEvents.push({
+          recipientUserIds: recipients,
+          actorUserId: ctx.actor.userId,
+          projectId,
+          eventType: "PROJECT_UPDATED",
+          title: `Project Updated: ${existing.projectCode}`,
+          message: `${ctx.actor.name} updated ${existing.projectCode} (${effectiveTitle}) — ${changes.join(", ")}.`,
+          entityType: "PROJECT",
+          entityId: projectId,
+          actionUrl: `/projects/${projectId}`,
+          dedupeKey: `meta-${now.getTime()}`,
+        });
+      }
+
+      const emitted = await emitNotificationEvents(tx, projectEvents);
+      queuedEmailIds = emitted.emailDeliveryIds;
+    }
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
       entityType: "PROJECT",
       entityId: projectId,
-      action: input.status && input.status !== existing.status ? "PROJECT_STATUS_CHANGED" : "PROJECT_UPDATED",
+      action: statusChanged ? "PROJECT_STATUS_CHANGED" : "PROJECT_UPDATED",
       ipAddress: ctx.ipAddress,
       oldValues: {
         status: existing.status,
@@ -256,6 +320,8 @@ export async function updateProjectDetails(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   return getProjectDetail(db, ctx, projectId);
 }
@@ -837,6 +903,15 @@ export async function listProjectUpdates(
       authorId: u.author.id,
       authorName: u.author.user.name,
       authorDesignation: u.author.designation,
+      comments: u.comments.map((c) => ({
+        id: c.id,
+        updateId: c.updateId,
+        authorId: c.author.id,
+        authorName: c.author.user.name,
+        authorDesignation: c.author.designation,
+        content: c.content,
+        createdAt: c.createdAt.toISOString(),
+      })),
     })),
     pagination: result.pagination,
   };
@@ -935,14 +1010,16 @@ export async function createProjectUpdate(
       },
     });
 
+    const [assignedUserIds, adminUserIds] = await Promise.all([
+      getProjectAssignedUserIds(tx, projectId),
+      getActiveUserIdsWithPermission(tx, PERMISSION_CODES.SYSTEM_MANAGE),
+    ]);
+    const recipients = [...assignedUserIds, ...adminUserIds];
+
     if (input.hasBlocker) {
-      const mgrIds = await getProjectAssignedUserIds(tx, projectId, [
-        "PROJECT_MANAGER",
-        "SALES_MANAGER",
-      ]);
       const emitted = await emitNotificationEvents(tx, [
         {
-          recipientUserIds: mgrIds,
+          recipientUserIds: recipients,
           actorUserId: ctx.actor.userId,
           projectId,
           eventType: "PROJECT_BLOCKER_REPORTED",
@@ -953,6 +1030,23 @@ export async function createProjectUpdate(
           entityId: update.id,
           actionUrl: `/projects/${projectId}`,
           dedupeKey: `blocker`,
+        },
+      ]);
+      blockerEmailIds = emitted.emailDeliveryIds;
+    } else {
+      const isDev = input.updateType === "DEVELOPER_UPDATE";
+      const emitted = await emitNotificationEvents(tx, [
+        {
+          recipientUserIds: recipients,
+          actorUserId: ctx.actor.userId,
+          projectId,
+          eventType: isDev ? "DEVELOPER_UPDATE_POSTED" : "SALES_UPDATE_POSTED",
+          title: `${isDev ? "Developer" : "Sales"} Update on ${update.project.projectCode}: ${input.title}`,
+          message: `${ctx.actor.name} posted a ${isDev ? "technical progress" : "sales"} update on ${update.project.projectCode} (${update.project.title}).`,
+          entityType: "PROJECT_UPDATE",
+          entityId: update.id,
+          actionUrl: isDev ? `/communications/developer-updates` : `/projects/${projectId}`,
+          dedupeKey: `posted`,
         },
       ]);
       blockerEmailIds = emitted.emailDeliveryIds;
@@ -1002,5 +1096,136 @@ export async function createProjectUpdate(
     authorId: created.author.id,
     authorName: created.author.user.name,
     authorDesignation: created.author.designation,
+    comments: [],
+  };
+}
+
+/**
+ * Posts a reply comment on a ProjectUpdate (e.g. Project Manager reviewing a Developer technical update)
+ * and notifies all Developers included on the project as well as the update author and Project Manager.
+ */
+export async function addProjectUpdateComment(
+  db: PrismaClient,
+  ctx: ServiceContext,
+  rawUpdateId: string,
+  rawInput: CreateProjectUpdateCommentInput,
+): Promise<ProjectUpdateCommentDto> {
+  const updateId = parseOrThrow(idSchema, rawUpdateId);
+  const input = parseOrThrow(createProjectUpdateCommentSchema, rawInput);
+
+  const targetUpdate = await db.projectUpdate.findUnique({
+    where: { id: updateId },
+    select: {
+      id: true,
+      projectId: true,
+      title: true,
+      updateType: true,
+      project: { select: { projectCode: true, title: true } },
+      author: { select: { id: true, userId: true } },
+    },
+  });
+  if (!targetUpdate) {
+    throw new NotFoundError("Project update not found.");
+  }
+
+  await assertCanCommentProjectUpdate(db, ctx.actor, targetUpdate.projectId, {
+    ipAddress: ctx.ipAddress,
+  });
+
+  if (!ctx.actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required.");
+  }
+
+  const now = new Date();
+  let queuedEmailIds: string[] = [];
+
+  const created = await runInTransaction(db, async (tx) => {
+    const comment = await tx.projectUpdateComment.create({
+      data: {
+        updateId,
+        authorId: ctx.actor.employeeId!,
+        content: input.content,
+      },
+      select: {
+        id: true,
+        updateId: true,
+        content: true,
+        createdAt: true,
+        author: {
+          select: {
+            id: true,
+            designation: true,
+            user: { select: { name: true } },
+          },
+        },
+      },
+    });
+
+    await tx.projectActivity.create({
+      data: {
+        projectId: targetUpdate.projectId,
+        actorId: ctx.actor.employeeId!,
+        eventType: "PROJECT_UPDATE_COMMENTED",
+        entityType: "PROJECT_UPDATE",
+        entityId: updateId,
+        description: `Commented on update "${targetUpdate.title}".`,
+        createdAt: now,
+      },
+    });
+
+    const [includedDevIds, pmUserIds] = await Promise.all([
+      getProjectIncludedDeveloperUserIds(tx, targetUpdate.projectId),
+      getProjectAssignedUserIds(tx, targetUpdate.projectId, ["PROJECT_MANAGER"]),
+    ]);
+
+    const emitted = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: [
+          ...includedDevIds,
+          ...pmUserIds,
+          targetUpdate.author.userId,
+        ],
+        actorUserId: ctx.actor.userId,
+        projectId: targetUpdate.projectId,
+        eventType: "PROJECT_UPDATE_COMMENTED",
+        title: `New Comment on Update (${targetUpdate.project.projectCode}): ${targetUpdate.title}`,
+        message: `${ctx.actor.name} commented on "${targetUpdate.title}": ${input.content.slice(0, 140)}`,
+        emailSummary: `${ctx.actor.name} commented on "${targetUpdate.title}" in ${targetUpdate.project.projectCode} (${targetUpdate.project.title}). Sign in to read the reply.`,
+        entityType: "PROJECT_UPDATE",
+        entityId: updateId,
+        actionUrl:
+          targetUpdate.updateType === "DEVELOPER_UPDATE"
+            ? `/communications/developer-updates`
+            : `/projects/${targetUpdate.projectId}`,
+        dedupeKey: `comment-${comment.id}`,
+      },
+    ]);
+    queuedEmailIds = emitted.emailDeliveryIds;
+
+    await writeSecurityAuditLog(tx, {
+      actorId: ctx.actor.userId,
+      entityType: "PROJECT_UPDATE",
+      entityId: updateId,
+      action: "PROJECT_UPDATE_COMMENT_CREATED",
+      ipAddress: ctx.ipAddress,
+      newValues: {
+        projectId: targetUpdate.projectId,
+        commentId: comment.id,
+      },
+    });
+
+    return comment;
+  });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
+
+  return {
+    id: created.id,
+    updateId: created.updateId,
+    authorId: created.author.id,
+    authorName: created.author.user.name,
+    authorDesignation: created.author.designation,
+    content: created.content,
+    createdAt: created.createdAt.toISOString(),
   };
 }

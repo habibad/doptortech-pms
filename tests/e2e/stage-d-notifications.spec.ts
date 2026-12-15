@@ -115,7 +115,36 @@ test.describe("Phase 2.4 Stage D: Notifications Integration E2E", () => {
     await page.waitForURL(/\/tasks\/.+/);
     await expect(page.getByText("Stage D Live Alert Task").first()).toBeVisible();
 
-    // 3. Admin signs in -> sees Email Outbox Queue tab & runs Process Pending Queue safely
+    // 3. Developer posts a technical update -> PM comments on it & escalates Priority to URGENT -> Dev sees both alerts
+    await switchSignedInUser(page, devUser);
+    await page.goto("/communications/developer-updates");
+    await page.getByRole("button", { name: "Post Technical Update" }).click();
+    const updDialog = page.getByRole("dialog");
+    await updDialog.getByPlaceholder("e.g., Auth module integration complete").fill("Stage D API Integration Done");
+    await updDialog.locator("textarea").first().fill("Wired live API notifications and SMTP queue.");
+    await updDialog.getByRole("button", { name: "Post Update" }).click();
+    await expect(page.getByText("Stage D API Integration Done").first()).toBeVisible({ timeout: 10_000 });
+
+    await switchSignedInUser(page, pmUser);
+    await page.goto("/communications/developer-updates");
+    await expect(page.getByText("Stage D API Integration Done").first()).toBeVisible();
+    await page.getByPlaceholder("Add PM feedback or developer reply...").first().fill("Great progress! Please add test assertions.");
+    await page.getByRole("button", { name: "Comment" }).first().click();
+    await expect(page.getByText("Great progress! Please add test assertions.")).toBeVisible();
+
+    await page.goto(`/projects/${fixture.projectId}`);
+    await page.getByRole("button", { name: "Edit Project" }).click();
+    const editDlg = page.getByRole("dialog");
+    await editDlg.locator("select").nth(1).selectOption("URGENT");
+    await editDlg.getByRole("button", { name: "Save Changes" }).click();
+    await expect(page.getByText("Project updated.")).toBeVisible();
+
+    await switchSignedInUser(page, devUser);
+    await page.goto("/notifications");
+    await expect(page.getByText(/New Comment on Update/i).first()).toBeVisible();
+    await expect(page.getByText(/Priority Updated \(HIGH → URGENT\)/i).first()).toBeVisible();
+
+    // 4. Admin signs in -> sees Email Outbox Queue tab & runs Process Pending Queue safely
     await switchSignedInUser(page, adminUser);
     await page.goto("/notifications");
     await expect(page.getByRole("tab", { name: /Email Outbox Queue/i })).toBeVisible();
