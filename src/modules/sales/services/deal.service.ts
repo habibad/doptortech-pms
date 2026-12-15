@@ -3,6 +3,14 @@ import { randomBytes } from "node:crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
+import {
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+} from "@/modules/notifications/services/notification-dispatcher.service";
+import {
+  getActiveUserIdsWithPermission,
+  getQueryAssignedUserIds,
+} from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
   findDealDetailById,
@@ -252,10 +260,11 @@ export async function convertQueryToDeal(
           }));
 
   let createdDealId: string | null = null;
+  let queuedEmailIds: string[] = [];
   for (let attempt = 0; attempt < 3; attempt++) {
     const dealCode = generateDealCode();
     try {
-      createdDealId = await runInTransaction(db, async (tx) => {
+      const txOut = await runInTransaction(db, async (tx) => {
         if (input.outcome === "CONFIRMED" && proposal && proposal.status !== "ACCEPTED") {
           await tx.proposal.update({
             where: { id: proposal.id },
@@ -320,6 +329,35 @@ export async function convertQueryToDeal(
           },
         });
 
+        const [assignedSalesIds, salesMgrIds, assignerIds] = await Promise.all([
+          getQueryAssignedUserIds(tx, query.id),
+          getActiveUserIdsWithPermission(tx, PERMISSION_CODES.QUERIES_ASSIGN),
+          input.outcome === "CONFIRMED"
+            ? getActiveUserIdsWithPermission(tx, PERMISSION_CODES.PROJECTS_LAUNCH)
+            : Promise.resolve([]),
+        ]);
+
+        const emitted = await emitNotificationEvents(tx, [
+          {
+            recipientUserIds: [...assignedSalesIds, ...salesMgrIds, ...assignerIds],
+            actorUserId: ctx.actor.userId,
+            eventType: input.outcome === "CONFIRMED" ? "DEAL_CONFIRMED" : "DEAL_LOST",
+            title:
+              input.outcome === "CONFIRMED"
+                ? `Deal Confirmed: ${deal.dealCode}`
+                : `Deal Marked Lost: ${deal.dealCode}`,
+            message:
+              input.outcome === "CONFIRMED"
+                ? `Deal ${deal.dealCode} for ${query.client.companyName} (${dealBudget} ${dealCurrency}) is confirmed and ready for Project Launch.`
+                : `Deal ${deal.dealCode} (${query.client.companyName}) was marked LOST. Reason: ${input.lossReason}`,
+            entityType: "DEAL",
+            entityId: deal.id,
+            actionUrl:
+              input.outcome === "CONFIRMED" ? "/projects/launches" : `/sales/deals/${deal.id}`,
+            dedupeKey: input.outcome.toLowerCase(),
+          },
+        ]);
+
         await writeSecurityAuditLog(tx, {
           actorId: ctx.actor.userId,
           entityType: "DEAL",
@@ -359,8 +397,10 @@ export async function convertQueryToDeal(
           newValues: { status: nextQueryStatus, dealCode: deal.dealCode },
         });
 
-        return deal.id;
+        return { id: deal.id, emailDeliveryIds: emitted.emailDeliveryIds };
       });
+      createdDealId = txOut.id;
+      queuedEmailIds = txOut.emailDeliveryIds;
       break;
     } catch (error) {
       if (isPrismaUniqueViolation(error)) {
@@ -383,6 +423,8 @@ export async function convertQueryToDeal(
   if (!createdDealId) {
     throw new ConflictError("Could not allocate a unique deal code. Please retry.");
   }
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const loaded = await findDealDetailById(db, createdDealId);
   if (!loaded) {

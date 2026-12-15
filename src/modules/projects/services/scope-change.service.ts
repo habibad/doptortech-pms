@@ -2,6 +2,11 @@ import "server-only";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
+import {
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+} from "@/modules/notifications/services/notification-dispatcher.service";
+import { getProjectAssignedUserIds } from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
   findActiveAssignableEmployees,
@@ -51,7 +56,13 @@ export async function createScopeChangeRequest(
   }
 
   const now = new Date();
+  let queuedEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
+    const project = await tx.project.findUnique({
+      where: { id: projectId },
+      select: { projectCode: true, title: true },
+    });
+
     const req = await tx.scopeChangeRequest.create({
       data: {
         projectId,
@@ -88,6 +99,23 @@ export async function createScopeChangeRequest(
       },
     });
 
+    const pmUserIds = await getProjectAssignedUserIds(tx, projectId, ["PROJECT_MANAGER"]);
+    const emitted = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: pmUserIds,
+        actorUserId: ctx.actor.userId,
+        projectId,
+        eventType: "SCOPE_CHANGE_REQUESTED",
+        title: `Scope Change Requested: ${project?.projectCode ?? "Project"}`,
+        message: `${ctx.actor.name} requested a scope change (${input.changeSource}): ${input.changeReason}`,
+        entityType: "SCOPE_CHANGE_REQUEST",
+        entityId: req.id,
+        actionUrl: `/projects/${projectId}`,
+        dedupeKey: "requested",
+      },
+    ]);
+    queuedEmailIds = emitted.emailDeliveryIds;
+
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
       entityType: "SCOPE_CHANGE_REQUEST",
@@ -101,6 +129,8 @@ export async function createScopeChangeRequest(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const [detail, allEmployees] = await Promise.all([
     findProjectDetailById(db, projectId),
@@ -134,6 +164,7 @@ export async function reviewScopeChangeRequest(
   }
 
   const now = new Date();
+  let reviewEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "projects" WHERE "id" = ${projectId}::uuid FOR UPDATE`;
 
@@ -145,6 +176,8 @@ export async function reviewScopeChangeRequest(
         changeSource: true,
         changeReason: true,
         taskWeightAdjustments: true,
+        requestedBy: { select: { userId: true } },
+        project: { select: { projectCode: true, title: true } },
         items: {
           select: {
             changeType: true,
@@ -244,6 +277,33 @@ export async function reviewScopeChangeRequest(
       },
     });
 
+    const teamRecipients =
+      input.decision === "APPROVED"
+        ? await getProjectAssignedUserIds(tx, projectId, [
+            "SALES_MANAGER",
+            "SALES_MEMBER",
+            "PRIMARY_DEVELOPER",
+            "SECONDARY_DEVELOPER",
+            "ADDITIONAL_DEVELOPER",
+          ])
+        : [];
+    const emittedReview = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: [request.requestedBy.userId, ...teamRecipients],
+        actorUserId: ctx.actor.userId,
+        projectId,
+        eventType:
+          input.decision === "APPROVED" ? "SCOPE_CHANGE_APPROVED" : "SCOPE_CHANGE_REJECTED",
+        title: `Scope Change ${input.decision === "APPROVED" ? "Approved" : "Rejected"}: ${request.project.projectCode}`,
+        message: `${ctx.actor.name} ${input.decision === "APPROVED" ? "approved" : "rejected"} scope change request on ${request.project.projectCode}: ${request.changeReason}`,
+        entityType: "SCOPE_CHANGE_REQUEST",
+        entityId: changeId,
+        actionUrl: `/projects/${projectId}`,
+        dedupeKey: `reviewed-${input.decision.toLowerCase()}`,
+      },
+    ]);
+    reviewEmailIds = emittedReview.emailDeliveryIds;
+
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
       entityType: "SCOPE_CHANGE_REQUEST",
@@ -258,6 +318,8 @@ export async function reviewScopeChangeRequest(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, reviewEmailIds);
 
   const [detail, allEmployees] = await Promise.all([
     findProjectDetailById(db, projectId),

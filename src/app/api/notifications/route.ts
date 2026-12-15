@@ -6,6 +6,11 @@ import { withNoStoreHeaders } from "@/server/auth";
 import { requireAuthenticatedUser } from "@/server/security";
 import { createServiceContext } from "@/server/services/base-service";
 
+function optionalParam(value: string | null): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : undefined;
+}
+
 export async function GET(request: Request) {
   await connection();
 
@@ -14,11 +19,12 @@ export async function GET(request: Request) {
     const actor = await requireAuthenticatedUser(prisma);
     const ctx = createServiceContext(actor, request);
     const { searchParams } = new URL(request.url);
-    const pageSize = Number(searchParams.get("pageSize") ?? "30");
 
     const data = await listMyNotifications(prisma, ctx, {
-      pageSize: Number.isFinite(pageSize) && pageSize > 0 ? pageSize : 30,
-      unreadOnly: searchParams.get("unreadOnly") === "true",
+      page: optionalParam(searchParams.get("page")) as never,
+      pageSize: optionalParam(searchParams.get("pageSize")) as never,
+      unreadOnly: optionalParam(searchParams.get("unreadOnly")) as never,
+      eventType: optionalParam(searchParams.get("eventType")),
     });
     return withNoStoreHeaders(jsonSuccess(data));
   } catch (error) {

@@ -2,9 +2,14 @@ import "server-only";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
+import {
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+  type NotificationDispatchEvent,
+} from "@/modules/notifications/services/notification-dispatcher.service";
+import { getProjectAssignedUserIds } from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
-  createInAppNotification,
   findActiveAssignableEmployees,
   findPaginatedProjectActivities,
   findPaginatedProjectUpdates,
@@ -275,6 +280,7 @@ export async function createSalesBriefVersion(
   }
 
   const now = new Date();
+  let queuedEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "projects" WHERE "id" = ${projectId}::uuid FOR UPDATE`;
 
@@ -332,9 +338,10 @@ export async function createSalesBriefVersion(
       },
     });
 
-    for (const sm of project.assignments) {
-      await createInAppNotification(tx, {
-        userId: sm.employee.userId,
+    const briefEvents: NotificationDispatchEvent[] = [
+      {
+        recipientUserIds: project.assignments.map((sm) => sm.employee.userId),
+        actorUserId: ctx.actor.userId,
         projectId,
         eventType: "SALES_BRIEF_VERIFICATION_REQUESTED",
         title: `Verify Sales Brief v${created.versionNumber}: ${project.projectCode}`,
@@ -342,8 +349,31 @@ export async function createSalesBriefVersion(
         entityType: "PROJECT_SALES_BRIEF",
         entityId: created.id,
         actionUrl: `/projects/${projectId}`,
+        dedupeKey: `verify-v${created.versionNumber}`,
+      },
+    ];
+
+    if (project.verifiedBriefVersion !== null) {
+      const pmAndSmIds = await getProjectAssignedUserIds(tx, projectId, [
+        "PROJECT_MANAGER",
+        "SALES_MANAGER",
+      ]);
+      briefEvents.push({
+        recipientUserIds: pmAndSmIds,
+        actorUserId: ctx.actor.userId,
+        projectId,
+        eventType: "SALES_BRIEF_INVALIDATED",
+        title: `Sales Brief v${project.verifiedBriefVersion} Verification Reset: ${project.projectCode}`,
+        message: `A new Sales Brief v${created.versionNumber} was submitted for ${project.projectCode}, invalidating prior v${project.verifiedBriefVersion} verification until re-verified.`,
+        entityType: "PROJECT_SALES_BRIEF",
+        entityId: created.id,
+        actionUrl: `/projects/${projectId}`,
+        dedupeKey: `invalidated-v${created.versionNumber}`,
       });
     }
+
+    const emitted = await emitNotificationEvents(tx, briefEvents);
+    queuedEmailIds = emitted.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -360,6 +390,8 @@ export async function createSalesBriefVersion(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   return getProjectDetail(db, ctx, projectId);
 }
@@ -437,14 +469,10 @@ export async function verifySalesBrief(
       },
     });
 
-    const notifiedUsers = new Set<string>();
-    for (const asgn of project.assignments) {
-      if (asgn.employee.userId === ctx.actor.userId || notifiedUsers.has(asgn.employee.userId)) {
-        continue;
-      }
-      notifiedUsers.add(asgn.employee.userId);
-      await createInAppNotification(tx, {
-        userId: asgn.employee.userId,
+    await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: project.assignments.map((a) => a.employee.userId),
+        actorUserId: ctx.actor.userId,
         projectId,
         eventType: "SALES_BRIEF_VERIFIED",
         title: `Sales Brief v${brief.versionNumber} Verified: ${project.projectCode}`,
@@ -452,8 +480,9 @@ export async function verifySalesBrief(
         entityType: "PROJECT_SALES_BRIEF",
         entityId: brief.id,
         actionUrl: `/projects/${projectId}`,
-      });
-    }
+        dedupeKey: `verified-v${brief.versionNumber}`,
+      },
+    ]);
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -490,6 +519,7 @@ export async function recordClientApproval(
   }
 
   const now = new Date();
+  let queuedEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "projects" WHERE "id" = ${projectId}::uuid FOR UPDATE`;
 
@@ -565,10 +595,10 @@ export async function recordClientApproval(
       },
     });
 
-    for (const mgr of project.assignments) {
-      if (mgr.employee.userId === ctx.actor.userId) continue;
-      await createInAppNotification(tx, {
-        userId: mgr.employee.userId,
+    const emittedApproval = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: project.assignments.map((m) => m.employee.userId),
+        actorUserId: ctx.actor.userId,
         projectId,
         eventType: "CLIENT_APPROVAL_RECORDED",
         title: `Client ${input.approvalStatus === "APPROVED" ? "Approval" : "Revision"} Recorded: ${project.projectCode}`,
@@ -576,8 +606,10 @@ export async function recordClientApproval(
         entityType: "PROJECT",
         entityId: projectId,
         actionUrl: `/projects/${projectId}`,
-      });
-    }
+        dedupeKey: `client-approval-${now.getTime()}`,
+      },
+    ]);
+    queuedEmailIds = emittedApproval.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -592,6 +624,8 @@ export async function recordClientApproval(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   return getProjectDetail(db, ctx, projectId);
 }
@@ -615,6 +649,7 @@ export async function confirmProjectDelivery(
   }
 
   const now = new Date();
+  let queuedEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "projects" WHERE "id" = ${projectId}::uuid FOR UPDATE`;
 
@@ -688,14 +723,10 @@ export async function confirmProjectDelivery(
       },
     });
 
-    const notifiedUsers = new Set<string>();
-    for (const asgn of project.assignments) {
-      if (asgn.employee.userId === ctx.actor.userId || notifiedUsers.has(asgn.employee.userId)) {
-        continue;
-      }
-      notifiedUsers.add(asgn.employee.userId);
-      await createInAppNotification(tx, {
-        userId: asgn.employee.userId,
+    const emittedDelivery = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: project.assignments.map((a) => a.employee.userId),
+        actorUserId: ctx.actor.userId,
         projectId,
         eventType: "FINAL_DELIVERY_CONFIRMED",
         title: `Project Delivered: ${project.projectCode}`,
@@ -703,8 +734,10 @@ export async function confirmProjectDelivery(
         entityType: "PROJECT",
         entityId: projectId,
         actionUrl: `/projects/${projectId}`,
-      });
-    }
+        dedupeKey: `delivered`,
+      },
+    ]);
+    queuedEmailIds = emittedDelivery.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -719,6 +752,8 @@ export async function confirmProjectDelivery(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   return getProjectDetail(db, ctx, projectId);
 }
@@ -847,6 +882,7 @@ export async function createProjectUpdate(
       : undefined;
 
   const now = new Date();
+  let blockerEmailIds: string[] = [];
   const created = await runInTransaction(db, async (tx) => {
     const update = await tx.projectUpdate.create({
       data: {
@@ -899,6 +935,29 @@ export async function createProjectUpdate(
       },
     });
 
+    if (input.hasBlocker) {
+      const mgrIds = await getProjectAssignedUserIds(tx, projectId, [
+        "PROJECT_MANAGER",
+        "SALES_MANAGER",
+      ]);
+      const emitted = await emitNotificationEvents(tx, [
+        {
+          recipientUserIds: mgrIds,
+          actorUserId: ctx.actor.userId,
+          projectId,
+          eventType: "PROJECT_BLOCKER_REPORTED",
+          title: `Blocker Flagged on ${update.project.projectCode}: ${input.title}`,
+          message: `${ctx.actor.name} flagged a blocker update on ${update.project.projectCode}. Review the project Updates & Timeline tab for full details.`,
+          emailSummary: `${ctx.actor.name} flagged a blocker on ${update.project.projectCode} (${update.project.title}). Sign in to review the project timeline.`,
+          entityType: "PROJECT_UPDATE",
+          entityId: update.id,
+          actionUrl: `/projects/${projectId}`,
+          dedupeKey: `blocker`,
+        },
+      ]);
+      blockerEmailIds = emitted.emailDeliveryIds;
+    }
+
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
       entityType: "PROJECT_UPDATE",
@@ -915,6 +974,8 @@ export async function createProjectUpdate(
 
     return update;
   });
+
+  await dispatchQueuedEmailsSafely(db, blockerEmailIds);
 
   return {
     id: created.id,

@@ -3,9 +3,12 @@ import { randomBytes } from "node:crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
+import {
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+} from "@/modules/notifications/services/notification-dispatcher.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
-  createInAppNotification,
   findPaginatedQueries,
   findQueryDetailById,
   findQueryMetadataOptions,
@@ -556,8 +559,16 @@ export async function assignQuerySalesMember(
     throw new ConflictError(`${targetEmployee.user.name} is already actively assigned to this query.`);
   }
 
+  let queuedEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
+    let previousUserId: string | null = null;
     if (previousActive) {
+      const prevEmp = await tx.employee.findUnique({
+        where: { id: previousActive.employee.id },
+        select: { userId: true },
+      });
+      previousUserId = prevEmp?.userId ?? null;
+
       await tx.queryAssignment.updateMany({
         where: {
           queryId,
@@ -571,7 +582,7 @@ export async function assignQuerySalesMember(
       });
     }
 
-    await tx.queryAssignment.create({
+    const createdAssignment = await tx.queryAssignment.create({
       data: {
         queryId,
         employeeId: targetEmployee.id,
@@ -579,6 +590,7 @@ export async function assignQuerySalesMember(
         assignedAt: now,
         assignmentStatus: "ACTIVE",
       },
+      select: { id: true },
     });
 
     const transitionedToAssigned = existingQuery.status === "NEW";
@@ -611,15 +623,38 @@ export async function assignQuerySalesMember(
       },
     });
 
-    await createInAppNotification(tx, {
-      userId: targetEmployee.userId,
-      eventType: "QUERY_ASSIGNED",
-      title: `New Query Assignment: ${existingQuery.queryCode}`,
-      message: `You were assigned to "${existingQuery.subject}" (${existingQuery.client.companyName}).`,
-      entityType: "CLIENT_QUERY",
-      entityId: queryId,
-      actionUrl: `/sales/queries/${queryId}`,
-    });
+    const notifyEvents = [
+      {
+        recipientUserIds: [targetEmployee.userId],
+        actorUserId: ctx.actor.userId,
+        eventType: previousActive ? "QUERY_REASSIGNED" : "QUERY_ASSIGNED",
+        title: previousActive
+          ? `Query Reassigned to You: ${existingQuery.queryCode}`
+          : `New Query Assignment: ${existingQuery.queryCode}`,
+        message: `You were assigned to "${existingQuery.subject}" (${existingQuery.client.companyName}).`,
+        entityType: "CLIENT_QUERY",
+        entityId: queryId,
+        actionUrl: `/sales/queries/${queryId}`,
+        dedupeKey: `assign-${createdAssignment.id}`,
+      },
+    ];
+
+    if (previousUserId && previousUserId !== targetEmployee.userId) {
+      notifyEvents.push({
+        recipientUserIds: [previousUserId],
+        actorUserId: ctx.actor.userId,
+        eventType: "QUERY_REASSIGNED",
+        title: `Query Reassigned: ${existingQuery.queryCode}`,
+        message: `${existingQuery.queryCode} ("${existingQuery.subject}") was reassigned to ${targetEmployee.user.name}.`,
+        entityType: "CLIENT_QUERY",
+        entityId: queryId,
+        actionUrl: `/sales/queries/${queryId}`,
+        dedupeKey: `reassign-out-${createdAssignment.id}`,
+      });
+    }
+
+    const emitted = await emitNotificationEvents(tx, notifyEvents);
+    queuedEmailIds = emitted.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -641,6 +676,8 @@ export async function assignQuerySalesMember(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   return getQueryById(db, ctx, queryId);
 }

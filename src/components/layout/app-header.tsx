@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BellIcon,
   CheckCheckIcon,
@@ -78,26 +78,93 @@ export function AppHeader({
   const activePreviewRole = isPreviewActive ? role : (authUser?.roles[0] ?? role);
   const activeRoleCapabilities = ROLE_PREVIEW_CONFIG[activePreviewRole] ?? capabilities;
 
+  const latestNotificationIdRef = useRef<string | null>(null);
+  const unreadCountRef = useRef(0);
+  const initialLoadedRef = useRef(false);
+
+  useEffect(() => {
+    unreadCountRef.current = unreadCount;
+  }, [unreadCount]);
+
   useEffect(() => {
     if (!authUser) return;
     let cancelled = false;
-    async function loadNotifications() {
+
+    async function fetchFeed(announceNew: boolean) {
       try {
         const res = await fetch("/api/notifications?pageSize=25", { cache: "no-store" });
         if (!res.ok || cancelled) return;
         const json = (await res.json()) as {
           data?: { items?: Parameters<typeof applyNotificationsPayload>[0]; unreadCount?: number };
         };
-        if (!cancelled && json.data?.items) {
-          applyNotificationsPayload(json.data.items, json.data.unreadCount);
+        if (cancelled || !json.data?.items) return;
+
+        const incomingItems = json.data.items;
+        const newest = incomingItems[0] ?? null;
+        const prevLatestId = latestNotificationIdRef.current;
+
+        applyNotificationsPayload(incomingItems, json.data.unreadCount);
+        latestNotificationIdRef.current = newest?.id ?? null;
+
+        if (announceNew && initialLoadedRef.current && newest && !newest.isRead && newest.id !== prevLatestId) {
+          toast.info(newest.title, {
+            description: newest.message,
+          });
         }
+        initialLoadedRef.current = true;
       } catch {
         // Ignore transient network errors
       }
     }
-    void loadNotifications();
+
+    async function checkSummaryAndSync() {
+      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+        return;
+      }
+      try {
+        const res = await fetch("/api/notifications/summary", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const json = (await res.json()) as {
+          data?: { unreadCount: number; latestNotificationId: string | null };
+        };
+        if (cancelled || !json.data) return;
+
+        const changed =
+          json.data.unreadCount !== unreadCountRef.current ||
+          json.data.latestNotificationId !== latestNotificationIdRef.current;
+        if (changed) {
+          await fetchFeed(true);
+        }
+      } catch {
+        // Ignore transient errors
+      }
+    }
+
+    void fetchFeed(false);
+
+    const intervalId = window.setInterval(() => {
+      void checkSummaryAndSync();
+    }, 20_000);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === "visible") {
+        void checkSummaryAndSync();
+      }
+    };
+    const onNotificationsChanged = () => {
+      void fetchFeed(false);
+    };
+
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+    window.addEventListener("doptortech:notifications-changed", onNotificationsChanged);
+
     return () => {
       cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+      window.removeEventListener("doptortech:notifications-changed", onNotificationsChanged);
     };
   }, [authUser, applyNotificationsPayload]);
   const [quickSearch, setQuickSearch] = useState("");
@@ -287,8 +354,8 @@ export function AppHeader({
               >
                 <BellIcon className="size-4" />
                 {unreadCount > 0 ? (
-                  <span className="absolute -right-0.5 -top-0.5 flex size-4 items-center justify-center rounded-full bg-destructive text-[10px] font-semibold text-white">
-                    {unreadCount}
+                  <span className="absolute -right-0.5 -top-0.5 flex min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold text-white">
+                    {unreadCount > 99 ? "99+" : unreadCount}
                   </span>
                 ) : null}
               </Button>
@@ -301,6 +368,7 @@ export function AppHeader({
                 variant="ghost"
                 size="xs"
                 className="h-6 gap-1 text-[11px]"
+                disabled={unreadCount === 0}
                 onClick={markAllNotificationsRead}
               >
                 <CheckCheckIcon className="size-3" />
@@ -309,30 +377,36 @@ export function AppHeader({
             </div>
             <DropdownMenuSeparator />
             <div className="max-h-72 overflow-y-auto">
-              {notifications.slice(0, 5).map((item) => (
-                <DropdownMenuItem
-                  key={item.id}
-                  onClick={() => {
-                    markNotificationRead(item.id);
-                    router.push(item.href);
-                  }}
-                  className="flex flex-col items-start gap-1 py-2"
-                >
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-primary">{item.category}</span>
-                    {!item.isRead ? (
-                      <span className="size-2 rounded-full bg-primary" aria-label="Unread" />
-                    ) : null}
-                  </div>
-                  <span className="line-clamp-1 text-xs font-medium">{item.title}</span>
-                  <span className="line-clamp-2 text-[11px] text-muted-foreground">
-                    {item.message}
-                  </span>
-                  <span className="text-[10px] text-muted-foreground">
-                    {formatDateTime(item.timestamp)}
-                  </span>
-                </DropdownMenuItem>
-              ))}
+              {notifications.length === 0 ? (
+                <div className="px-3 py-6 text-center text-xs text-muted-foreground">
+                  No notifications yet.
+                </div>
+              ) : (
+                notifications.slice(0, 5).map((item) => (
+                  <DropdownMenuItem
+                    key={item.id}
+                    onClick={() => {
+                      void markNotificationRead(item.id);
+                      router.push(item.href);
+                    }}
+                    className="flex flex-col items-start gap-1 py-2"
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-primary">{item.category}</span>
+                      {!item.isRead ? (
+                        <span className="size-2 rounded-full bg-primary" aria-label="Unread" />
+                      ) : null}
+                    </div>
+                    <span className="line-clamp-1 text-xs font-medium">{item.title}</span>
+                    <span className="line-clamp-2 text-[11px] text-muted-foreground">
+                      {item.message}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground">
+                      {formatDateTime(item.timestamp)}
+                    </span>
+                  </DropdownMenuItem>
+                ))
+              )}
             </div>
             <DropdownMenuSeparator />
             <DropdownMenuItem

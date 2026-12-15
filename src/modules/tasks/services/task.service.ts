@@ -10,9 +10,17 @@ import {
   validateTaskStatusTransition,
   type CanonicalTaskStatusCode,
 } from "@/modules/projects/validators/project-lifecycle";
+import {
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+  type NotificationDispatchEvent,
+} from "@/modules/notifications/services/notification-dispatcher.service";
+import {
+  getProjectAssignedUserIds,
+  getTaskAssignedUserIds,
+} from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
-  createInAppNotification,
   findPaginatedTasks,
   findTaskDetailById,
   isPrismaUniqueViolation,
@@ -364,11 +372,12 @@ export async function createTask(
 
   const now = new Date();
   let createdTaskId: string | null = null;
+  let queuedEmailIds: string[] = [];
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const taskCode = generateTaskCode();
     try {
-      createdTaskId = await runInTransaction(db, async (tx) => {
+      const txOut = await runInTransaction(db, async (tx) => {
         const created = await tx.task.create({
           data: {
             taskCode,
@@ -414,21 +423,24 @@ export async function createTask(
           },
         });
 
+        const assignEvents: NotificationDispatchEvent[] = [];
         for (const a of input.assignments) {
           const dev = developerMap.get(a.employeeId);
-          if (dev) {
-            await createInAppNotification(tx, {
-              userId: dev.userId,
-              projectId: project.id,
-              eventType: "NEW_TASK_ASSIGNMENT",
-              title: `New Task Assigned: ${created.taskCode}`,
-              message: `You were assigned to task ${created.taskCode} (${created.title}) on ${project.projectCode} with ${a.contributionShare}% contribution share.`,
-              entityType: "TASK",
-              entityId: created.id,
-              actionUrl: `/tasks/${created.id}`,
-            });
-          }
+          if (!dev) continue;
+          assignEvents.push({
+            recipientUserIds: [dev.userId],
+            actorUserId: ctx.actor.userId,
+            projectId: project.id,
+            eventType: "NEW_TASK_ASSIGNMENT",
+            title: `New Task Assigned: ${created.taskCode}`,
+            message: `You were assigned to task ${created.taskCode} (${created.title}) on ${project.projectCode} with ${a.contributionShare}% contribution share.`,
+            entityType: "TASK",
+            entityId: created.id,
+            actionUrl: `/tasks/${created.id}`,
+            dedupeKey: `create-assign`,
+          });
         }
+        const emitted = await emitNotificationEvents(tx, assignEvents);
 
         await writeSecurityAuditLog(tx, {
           actorId: ctx.actor.userId,
@@ -444,8 +456,10 @@ export async function createTask(
           },
         });
 
-        return created.id;
+        return { id: created.id, emailDeliveryIds: emitted.emailDeliveryIds };
       });
+      createdTaskId = txOut.id;
+      queuedEmailIds = txOut.emailDeliveryIds;
       break;
     } catch (error) {
       if (isPrismaUniqueViolation(error) && attempt < 2) {
@@ -458,6 +472,8 @@ export async function createTask(
   if (!createdTaskId) {
     throw new ConflictError("Unable to generate unique task code. Please retry.");
   }
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const loaded = await findTaskDetailById(db, createdTaskId);
   if (!loaded) throw new NotFoundError("Created task could not be loaded.");
@@ -594,6 +610,7 @@ export async function assignTaskDevelopers(
 
   const developerMap = await validateEligibleDevelopers(db, input.assignments);
   const now = new Date();
+  let queuedEmailIds: string[] = [];
 
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "tasks" WHERE "id" = ${taskId}::uuid FOR UPDATE`;
@@ -608,7 +625,11 @@ export async function assignTaskDevelopers(
         project: { select: { projectCode: true, status: true } },
         assignments: {
           where: { endedAt: null },
-          select: { employeeId: true, contributionShare: true },
+          select: {
+            employeeId: true,
+            contributionShare: true,
+            employee: { select: { userId: true } },
+          },
         },
       },
     });
@@ -655,20 +676,54 @@ export async function assignTaskDevelopers(
       },
     });
 
+    const previousByEmpId = new Map(task.assignments.map((p) => [p.employeeId, p]));
+    const newEmpIds = new Set(input.assignments.map((a) => a.employeeId));
+    const changeKey = `${now.getTime()}`;
+    const assignEvents: NotificationDispatchEvent[] = [];
+
     for (const a of input.assignments) {
       const dev = developerMap.get(a.employeeId);
       if (!dev) continue;
-      await createInAppNotification(tx, {
-        userId: dev.userId,
+      const prev = previousByEmpId.get(a.employeeId);
+      const isNew = !prev;
+      const shareChanged = prev ? Number(prev.contributionShare) !== a.contributionShare : false;
+      if (!isNew && !shareChanged) continue;
+
+      assignEvents.push({
+        recipientUserIds: [dev.userId],
+        actorUserId: ctx.actor.userId,
         projectId: task.projectId,
-        eventType: "NEW_TASK_ASSIGNMENT",
-        title: `Task Allocation Updated: ${task.taskCode}`,
+        eventType: isNew ? "NEW_TASK_ASSIGNMENT" : "TASK_ASSIGNMENT_UPDATED",
+        title: isNew
+          ? `New Task Assigned: ${task.taskCode}`
+          : `Task Allocation Updated: ${task.taskCode}`,
         message: `You are assigned to ${task.taskCode} (${task.title}) on ${task.project.projectCode} with ${a.contributionShare}% contribution share.`,
         entityType: "TASK",
         entityId: taskId,
         actionUrl: `/tasks/${taskId}`,
+        dedupeKey: `alloc-${changeKey}`,
       });
     }
+
+    for (const prev of task.assignments) {
+      if (!newEmpIds.has(prev.employeeId)) {
+        assignEvents.push({
+          recipientUserIds: [prev.employee.userId],
+          actorUserId: ctx.actor.userId,
+          projectId: task.projectId,
+          eventType: "TASK_ASSIGNMENT_REMOVED",
+          title: `Task Assignment Removed: ${task.taskCode}`,
+          message: `You are no longer assigned to ${task.taskCode} (${task.title}) on ${task.project.projectCode}.`,
+          entityType: "TASK",
+          entityId: taskId,
+          actionUrl: `/tasks/${taskId}`,
+          dedupeKey: `removed-${changeKey}`,
+        });
+      }
+    }
+
+    const emittedAssign = await emitNotificationEvents(tx, assignEvents);
+    queuedEmailIds = emittedAssign.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -687,6 +742,8 @@ export async function assignTaskDevelopers(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const loaded = await findTaskDetailById(db, taskId);
   if (!loaded) throw new NotFoundError("Task not found after updating assignments.");
@@ -715,6 +772,7 @@ export async function transitionTaskStatus(
   }
 
   const now = new Date();
+  let transitionEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "tasks" WHERE "id" = ${taskId}::uuid FOR UPDATE`;
 
@@ -864,48 +922,49 @@ export async function transitionTaskStatus(
     });
 
     // Notify PM on submission/blocker; notify Developers on revision/approval
+    const transitionEvents: NotificationDispatchEvent[] = [];
     if (toCode === "SUBMITTED_UNDER_REVIEW" || toCode === "BLOCKED") {
-      for (const pm of task.project.assignments) {
-        if (pm.employee.userId === ctx.actor.userId) continue;
-        await createInAppNotification(tx, {
-          userId: pm.employee.userId,
-          projectId: task.projectId,
-          eventType: toCode === "SUBMITTED_UNDER_REVIEW" ? "TASK_SUBMITTED" : "TASK_BLOCKED",
-          title:
-            toCode === "SUBMITTED_UNDER_REVIEW"
-              ? `Task Submitted for Review: ${task.taskCode}`
-              : `Task Blocked: ${task.taskCode}`,
-          message:
-            toCode === "SUBMITTED_UNDER_REVIEW"
-              ? `${task.taskCode} (${task.title}) on ${task.project.projectCode} was submitted for PM review.`
-              : `${task.taskCode} (${task.title}) was flagged BLOCKED: ${nextBlockerReason}.`,
-          entityType: "TASK",
-          entityId: taskId,
-          actionUrl: `/tasks/${taskId}`,
-        });
-      }
+      transitionEvents.push({
+        recipientUserIds: task.project.assignments.map((pm) => pm.employee.userId),
+        actorUserId: ctx.actor.userId,
+        projectId: task.projectId,
+        eventType: toCode === "SUBMITTED_UNDER_REVIEW" ? "TASK_SUBMITTED" : "TASK_BLOCKED",
+        title:
+          toCode === "SUBMITTED_UNDER_REVIEW"
+            ? `Task Submitted for Review: ${task.taskCode}`
+            : `Task Blocked: ${task.taskCode}`,
+        message:
+          toCode === "SUBMITTED_UNDER_REVIEW"
+            ? `${task.taskCode} (${task.title}) on ${task.project.projectCode} was submitted for PM review.`
+            : `${task.taskCode} (${task.title}) was flagged BLOCKED: ${nextBlockerReason}.`,
+        entityType: "TASK",
+        entityId: taskId,
+        actionUrl: `/tasks/${taskId}`,
+        dedupeKey: `status-${fromCode}-${toCode}-${now.getTime()}`,
+      });
     } else if (toCode === "APPROVED_COMPLETED" || toCode === "REVISION_REQUIRED") {
-      for (const dev of task.assignments) {
-        if (dev.employee.userId === ctx.actor.userId) continue;
-        await createInAppNotification(tx, {
-          userId: dev.employee.userId,
-          projectId: task.projectId,
-          eventType:
-            toCode === "APPROVED_COMPLETED" ? "TASK_APPROVED" : "TASK_REVISION_REQUIRED",
-          title:
-            toCode === "APPROVED_COMPLETED"
-              ? `Task Approved: ${task.taskCode}`
-              : `Revision Requested: ${task.taskCode}`,
-          message:
-            toCode === "APPROVED_COMPLETED"
-              ? `Task ${task.taskCode} (${task.title}) was approved (100%).`
-              : `Revision requested on ${task.taskCode}: ${input.remarks ?? "Review comments added."}`,
-          entityType: "TASK",
-          entityId: taskId,
-          actionUrl: `/tasks/${taskId}`,
-        });
-      }
+      transitionEvents.push({
+        recipientUserIds: task.assignments.map((dev) => dev.employee.userId),
+        actorUserId: ctx.actor.userId,
+        projectId: task.projectId,
+        eventType: toCode === "APPROVED_COMPLETED" ? "TASK_APPROVED" : "TASK_REVISION_REQUIRED",
+        title:
+          toCode === "APPROVED_COMPLETED"
+            ? `Task Approved: ${task.taskCode}`
+            : `Revision Requested: ${task.taskCode}`,
+        message:
+          toCode === "APPROVED_COMPLETED"
+            ? `Task ${task.taskCode} (${task.title}) was approved (100%).`
+            : `Revision requested on ${task.taskCode}: ${input.remarks ?? "Review comments added."}`,
+        entityType: "TASK",
+        entityId: taskId,
+        actionUrl: `/tasks/${taskId}`,
+        dedupeKey: `status-${fromCode}-${toCode}-${now.getTime()}`,
+      });
     }
+
+    const emittedTransition = await emitNotificationEvents(tx, transitionEvents);
+    transitionEmailIds = emittedTransition.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -921,6 +980,8 @@ export async function transitionTaskStatus(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, transitionEmailIds);
 
   const loaded = await findTaskDetailById(db, taskId);
   if (!loaded) throw new NotFoundError("Updated task could not be loaded.");
@@ -946,7 +1007,7 @@ export async function addTaskComment(
 
   const task = await db.task.findUnique({
     where: { id: taskId },
-    select: { id: true, projectId: true, taskCode: true },
+    select: { id: true, projectId: true, taskCode: true, title: true },
   });
   if (!task) throw new NotFoundError("Task not found.");
 
@@ -972,6 +1033,25 @@ export async function addTaskComment(
         createdAt: now,
       },
     });
+
+    const [taskDevIds, pmIds] = await Promise.all([
+      getTaskAssignedUserIds(tx, taskId),
+      getProjectAssignedUserIds(tx, task.projectId, ["PROJECT_MANAGER"]),
+    ]);
+    await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: [...taskDevIds, ...pmIds],
+        actorUserId: ctx.actor.userId,
+        projectId: task.projectId,
+        eventType: "TASK_COMMENT_ADDED",
+        title: `New Comment on ${task.taskCode}`,
+        message: `${ctx.actor.name} commented on ${task.taskCode} (${task.title}).`,
+        entityType: "TASK",
+        entityId: taskId,
+        actionUrl: `/tasks/${taskId}`,
+        dedupeKey: `comment-${comment.id}`,
+      },
+    ]);
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,

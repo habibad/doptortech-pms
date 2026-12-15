@@ -82,7 +82,17 @@ export {
 } from "./deal.repository";
 export {
   createInAppNotification,
+  EMAIL_DELIVERY_SELECT,
+  findPaginatedEmailDeliveries,
+  findPaginatedUserNotifications,
+  getUserNotificationPreference,
+  getUserNotificationSummary,
+  NOTIFICATION_ITEM_SELECT,
+  upsertUserNotificationPreference,
   type CreateInAppNotificationInput,
+  type EmailDeliveryRecord,
+  type NotificationFeedFilters,
+  type NotificationFeedRecord,
 } from "./notification.repository";
 export {
   CLIENT_INTERACTION_SELECT,

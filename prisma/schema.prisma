@@ -224,6 +224,7 @@ enum NotificationDeliveryStatus {
   PENDING
   SENT
   FAILED
+  SKIPPED
 }
 
 enum FileEntityType {
@@ -256,8 +257,9 @@ model User {
   userRoles            UserRole[]
   sessions             UserSession[]
   passwordResetTokens  PasswordResetToken[]
-  notifications        Notification[]
-  auditLogs            AuditLog[]
+  notifications          Notification[]
+  notificationPreference NotificationPreference?
+  auditLogs              AuditLog[]
 
   @@map("users")
 }
@@ -1531,38 +1533,67 @@ model MonthlyReportMetric {
 // ============================================================================
 
 model Notification {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  projectId  String?   @map("project_id") @db.Uuid
-  eventType  String    @map("event_type") @db.VarChar(80)
-  title      String    @db.VarChar(255)
-  message    String    @db.Text
-  entityType String    @map("entity_type") @db.VarChar(80)
-  entityId   String    @map("entity_id") @db.Uuid
-  actionUrl  String?   @map("action_url") @db.VarChar(255)
-  readAt     DateTime? @map("read_at") @db.Timestamptz(6)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  id             String    @id @default(uuid()) @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  projectId      String?   @map("project_id") @db.Uuid
+  eventType      String    @map("event_type") @db.VarChar(80)
+  title          String    @db.VarChar(255)
+  message        String    @db.Text
+  entityType     String    @map("entity_type") @db.VarChar(80)
+  entityId       String    @map("entity_id") @db.Uuid
+  actionUrl      String?   @map("action_url") @db.VarChar(255)
+  idempotencyKey String?   @unique @map("idempotency_key") @db.VarChar(180)
+  readAt         DateTime? @map("read_at") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   user       User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   project    Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
   deliveries NotificationDelivery[]
 
   @@index([userId, readAt, createdAt(sort: Desc)])
+  @@index([userId, eventType, createdAt(sort: Desc)])
   @@map("notifications")
 }
 
 model NotificationDelivery {
-  id             String                     @id @default(uuid()) @db.Uuid
-  notificationId String                     @map("notification_id") @db.Uuid
-  channel        NotificationDeliveryChannel
-  deliveryStatus NotificationDeliveryStatus @default(PENDING) @map("delivery_status")
-  sentAt         DateTime?                  @map("sent_at") @db.Timestamptz(6)
-  failureReason  String?                    @map("failure_reason") @db.Text
+  id                String                      @id @default(uuid()) @db.Uuid
+  notificationId    String                      @map("notification_id") @db.Uuid
+  channel           NotificationDeliveryChannel
+  deliveryStatus    NotificationDeliveryStatus  @default(PENDING) @map("delivery_status")
+  recipientEmail    String?                     @map("recipient_email") @db.VarChar(255)
+  subject           String?                     @db.VarChar(255)
+  payloadText       String?                     @map("payload_text") @db.Text
+  attemptCount      Int                         @default(0) @map("attempt_count")
+  maxAttempts       Int                         @default(3) @map("max_attempts")
+  lastAttemptAt     DateTime?                   @map("last_attempt_at") @db.Timestamptz(6)
+  nextRetryAt       DateTime?                   @map("next_retry_at") @db.Timestamptz(6)
+  sentAt            DateTime?                   @map("sent_at") @db.Timestamptz(6)
+  providerMessageId String?                     @map("provider_message_id") @db.VarChar(255)
+  failureReason     String?                     @map("failure_reason") @db.Text
+  updatedAt         DateTime                    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   notification Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
 
+  @@unique([notificationId, channel])
   @@index([notificationId])
+  @@index([channel, deliveryStatus, nextRetryAt])
   @@map("notification_deliveries")
+}
+
+model NotificationPreference {
+  id                       String   @id @default(uuid()) @db.Uuid
+  userId                   String   @unique @map("user_id") @db.Uuid
+  inAppEnabled             Boolean  @default(true) @map("in_app_enabled")
+  emailEnabled             Boolean  @default(true) @map("email_enabled")
+  assignmentsEnabled       Boolean  @default(true) @map("assignments_enabled")
+  tasksDeliverablesEnabled Boolean  @default(true) @map("tasks_deliverables_enabled")
+  handoversEnabled         Boolean  @default(true) @map("handovers_enabled")
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
 }
 
 model AuditLog {

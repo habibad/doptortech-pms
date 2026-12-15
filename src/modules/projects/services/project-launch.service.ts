@@ -3,9 +3,13 @@ import { randomBytes } from "node:crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { parseOrThrow } from "@/lib/validations";
+import {
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+} from "@/modules/notifications/services/notification-dispatcher.service";
+import { getQueryAssignedUserIds } from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
-  createInAppNotification,
   findActiveAssignableEmployees,
   findEligibleLaunchDeals,
   findProjectDetailById,
@@ -174,11 +178,12 @@ export async function launchProjectFromDeal(
 
   const now = new Date();
   let createdProjectId: string | null = null;
+  let queuedEmailIds: string[] = [];
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const projectCode = generateProjectCode();
     try {
-      createdProjectId = await runInTransaction(db, async (tx) => {
+      const txOut = await runInTransaction(db, async (tx) => {
         // Lock the deal row inside transaction to prevent concurrent duplicate launches.
         await tx.$queryRaw`SELECT "id" FROM "deals" WHERE "id" = ${input.dealId}::uuid FOR UPDATE`;
 
@@ -351,27 +356,47 @@ export async function launchProjectFromDeal(
           ],
         });
 
-        await createInAppNotification(tx, {
-          userId: pmEmployee.userId,
-          projectId: project.id,
-          eventType: "PROJECT_MANAGER_ASSIGNED",
-          title: `Assigned as PM: ${project.projectCode}`,
-          message: `You were assigned as Project Manager on ${project.projectCode} (${project.title}).`,
-          entityType: "PROJECT",
-          entityId: project.id,
-          actionUrl: `/projects/${project.id}`,
-        });
-
-        await createInAppNotification(tx, {
-          userId: smEmployee.userId,
-          projectId: project.id,
-          eventType: "SALES_MANAGER_ASSIGNED",
-          title: `Assigned as Sales Manager: ${project.projectCode}`,
-          message: `You were assigned as Sales Manager on ${project.projectCode} (${project.title}).`,
-          entityType: "PROJECT",
-          entityId: project.id,
-          actionUrl: `/projects/${project.id}`,
-        });
+        const queryAssigneeIds = await getQueryAssignedUserIds(tx, deal.queryId);
+        const emitted = await emitNotificationEvents(tx, [
+          {
+            recipientUserIds: [pmEmployee.userId],
+            actorUserId: ctx.actor.userId,
+            projectId: project.id,
+            eventType: "PROJECT_MANAGER_ASSIGNED",
+            title: `Assigned as PM: ${project.projectCode}`,
+            message: `You were assigned as Project Manager on ${project.projectCode} (${project.title}).`,
+            entityType: "PROJECT",
+            entityId: project.id,
+            actionUrl: `/projects/${project.id}`,
+            dedupeKey: `pm-${pmEmployee.id}`,
+          },
+          {
+            recipientUserIds: [smEmployee.userId],
+            actorUserId: ctx.actor.userId,
+            projectId: project.id,
+            eventType: "SALES_MANAGER_ASSIGNED",
+            title: `Assigned as Sales Manager: ${project.projectCode}`,
+            message: `You were assigned as Sales Manager on ${project.projectCode} (${project.title}).`,
+            entityType: "PROJECT",
+            entityId: project.id,
+            actionUrl: `/projects/${project.id}`,
+            dedupeKey: `sm-${smEmployee.id}`,
+          },
+          {
+            recipientUserIds: queryAssigneeIds.filter(
+              (id) => id !== pmEmployee.userId && id !== smEmployee.userId,
+            ),
+            actorUserId: ctx.actor.userId,
+            projectId: project.id,
+            eventType: "PROJECT_LAUNCHED",
+            title: `Deal Launched to Project: ${project.projectCode}`,
+            message: `Confirmed deal ${deal.dealCode} was launched as project ${project.projectCode} (${project.title}).`,
+            entityType: "PROJECT",
+            entityId: project.id,
+            actionUrl: `/projects/${project.id}`,
+            dedupeKey: `launch`,
+          },
+        ]);
 
         await writeSecurityAuditLog(tx, {
           actorId: ctx.actor.userId,
@@ -388,8 +413,10 @@ export async function launchProjectFromDeal(
           },
         });
 
-        return project.id;
+        return { id: project.id, emailDeliveryIds: emitted.emailDeliveryIds };
       });
+      createdProjectId = txOut.id;
+      queuedEmailIds = txOut.emailDeliveryIds;
       break;
     } catch (error) {
       if (isPrismaUniqueViolation(error)) {
@@ -411,6 +438,8 @@ export async function launchProjectFromDeal(
   if (!createdProjectId) {
     throw new ConflictError("Unable to generate a unique project code. Please retry.");
   }
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const [detail, allEmployees] = await Promise.all([
     findProjectDetailById(db, createdProjectId),

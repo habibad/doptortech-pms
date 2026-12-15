@@ -3,10 +3,12 @@ import { randomBytes } from "node:crypto";
 import type { PrismaClient } from "@/generated/prisma/client";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
-import { writeSecurityAuditLog } from "@/server/auth";
-import { sendTransactionalEmail } from "@/server/email/email.service";
 import {
-  createInAppNotification,
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+} from "@/modules/notifications/services/notification-dispatcher.service";
+import { writeSecurityAuditLog } from "@/server/auth";
+import {
   findHandoverById,
   findHandoverCreationMetadata,
   findPaginatedHandovers,
@@ -177,42 +179,37 @@ async function assertEligibleIncomingSalesEmployee(
   return incoming;
 }
 
-async function dispatchHandoverEmailSafely(
+async function finalizeHandoverEmailDispatch(
   db: PrismaClient,
-  params: {
-    notificationId: string | null;
-    recipientEmail: string;
-    subject: string;
-    text: string;
-  },
-): Promise<HandoverDto["emailDispatchStatus"]> {
-  const res = await sendTransactionalEmail({
-    to: params.recipientEmail,
-    subject: params.subject,
-    text: params.text,
-  });
-
-  if (params.notificationId && res.configured) {
-    await db.notificationDelivery
-      .create({
-        data: {
-          notificationId: params.notificationId,
-          channel: "EMAIL",
-          deliveryStatus: res.delivered ? "SENT" : "FAILED",
-          sentAt: res.delivered ? new Date() : null,
-          failureReason: res.delivered ? null : (res.reason ?? "SMTP delivery failed"),
-        },
-      })
-      .catch(() => undefined);
+  emailDeliveryIds: string[],
+): Promise<HandoverDto["emailDispatchStatus"] | undefined> {
+  if (emailDeliveryIds.length === 0) {
+    return undefined;
   }
 
+  const summary = await dispatchQueuedEmailsSafely(db, emailDeliveryIds);
+  const delivery = await db.notificationDelivery.findUnique({
+    where: { id: emailDeliveryIds[0]! },
+    select: { deliveryStatus: true, providerMessageId: true, failureReason: true },
+  });
+
+  if (!delivery || delivery.deliveryStatus === "SKIPPED") {
+    return {
+      attempted: false,
+      configured: false,
+      delivered: false,
+      message: delivery?.failureReason ?? "SMTP transport is not configured; email delivery skipped.",
+    };
+  }
+
+  const delivered = delivery.deliveryStatus === "SENT" || summary.sent > 0;
   return {
-    attempted: res.configured,
-    configured: res.configured,
-    delivered: res.delivered,
-    message: res.delivered
-      ? `Email notification sent (${res.messageId ?? "accepted"}).`
-      : (res.reason ?? "SMTP transport is not configured; email delivery skipped."),
+    attempted: true,
+    configured: true,
+    delivered,
+    message: delivered
+      ? `Email notification sent (${delivery.providerMessageId ?? "accepted"}).`
+      : (delivery.failureReason ?? "SMTP delivery failed."),
   };
 }
 
@@ -324,7 +321,7 @@ export async function createHandover(
 
   const now = new Date();
   let createdId: string | null = null;
-  let createdNotificationId: string | null = null;
+  let queuedEmailIds: string[] = [];
 
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -374,7 +371,7 @@ export async function createHandover(
             handoverAt: now,
             submittedAt: input.submitImmediately ? now : null,
           },
-          select: { id: true, handoverCode: true },
+          select: { id: true, handoverCode: true, pendingActions: true },
         });
 
         await tx.projectActivity.create({
@@ -391,19 +388,24 @@ export async function createHandover(
           },
         });
 
-        let notifId: string | null = null;
+        let emailDeliveryIds: string[] = [];
         if (input.submitImmediately) {
-          const notif = await createInAppNotification(tx, {
-            userId: incoming.userId,
-            projectId: input.projectId,
-            eventType: "HANDOVER",
-            title: `Shift Handover Assigned: ${handover.handoverCode}`,
-            message: `${ctx.actor.name} submitted handover ${handover.handoverCode} for ${project.projectCode} (${project.title}). Explicit acknowledgement is required.`,
-            entityType: "SALES_HANDOVER",
-            entityId: handover.id,
-            actionUrl: `/handovers/${handover.id}`,
-          });
-          notifId = notif.id;
+          const emitted = await emitNotificationEvents(tx, [
+            {
+              recipientUserIds: [incoming.userId],
+              actorUserId: ctx.actor.userId,
+              projectId: input.projectId,
+              eventType: "HANDOVER_SUBMITTED",
+              title: `Shift Handover Assigned: ${handover.handoverCode}`,
+              message: `${ctx.actor.name} submitted handover ${handover.handoverCode} for ${project.projectCode} (${project.title}). Explicit acknowledgement is required.`,
+              emailSummary: `${ctx.actor.name} submitted shift handover ${handover.handoverCode} for project ${project.projectCode} — ${project.title}. Pending Actions: ${handover.pendingActions}`,
+              entityType: "SALES_HANDOVER",
+              entityId: handover.id,
+              actionUrl: `/handovers/${handover.id}`,
+              dedupeKey: "submitted",
+            },
+          ]);
+          emailDeliveryIds = emitted.emailDeliveryIds;
         }
 
         await writeSecurityAuditLog(tx, {
@@ -420,10 +422,10 @@ export async function createHandover(
           },
         });
 
-        return { id: handover.id, notifId };
+        return { id: handover.id, emailDeliveryIds };
       });
       createdId = txOut.id;
-      createdNotificationId = txOut.notifId;
+      queuedEmailIds = txOut.emailDeliveryIds;
       break;
     } catch (error) {
       if (isPrismaUniqueViolation(error) && attempt < 2) {
@@ -443,30 +445,12 @@ export async function createHandover(
     throw new ConflictError("Unable to create shift handover record.");
   }
 
+  const emailStatus = input.submitImmediately
+    ? await finalizeHandoverEmailDispatch(db, queuedEmailIds)
+    : undefined;
+
   const loaded = await findHandoverById(db, createdId);
   if (!loaded) throw new NotFoundError("Created handover could not be loaded.");
-
-  let emailStatus: HandoverDto["emailDispatchStatus"];
-  if (input.submitImmediately) {
-    emailStatus = await dispatchHandoverEmailSafely(db, {
-      notificationId: createdNotificationId,
-      recipientEmail: incoming.user.email,
-      subject: `[DoptorTech PMS] Shift Handover ${loaded.handoverCode} (${loaded.project.projectCode})`,
-      text: [
-        `Hello ${incoming.user.name},`,
-        "",
-        `${ctx.actor.name} has submitted shift handover ${loaded.handoverCode} for project ${loaded.project.projectCode} — ${loaded.project.title}.`,
-        `Pending Actions: ${loaded.pendingActions}`,
-        loaded.nextFollowUpAt
-          ? `Promised Follow-Up: ${loaded.nextFollowUpAt.toISOString().slice(0, 10)}`
-          : "",
-        "",
-        "Please sign in to DoptorTech PMS to review the handover and record explicit acknowledgement.",
-      ]
-        .filter(Boolean)
-        .join("\n"),
-    });
-  }
 
   return toHandoverDto(loaded, emailStatus);
 }
@@ -567,9 +551,7 @@ export async function submitHandover(
   }
 
   const now = new Date();
-  let notifId: string | null = null;
-  let incomingEmail = "";
-  let incomingName = "";
+  let queuedEmailIds: string[] = [];
 
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "sales_handover_notes" WHERE "id" = ${handoverId}::uuid FOR UPDATE`;
@@ -616,19 +598,21 @@ export async function submitHandover(
       },
     });
 
-    const notif = await createInAppNotification(tx, {
-      userId: existing.incomingEmployee.userId,
-      projectId: existing.projectId,
-      eventType: "HANDOVER",
-      title: `Shift Handover Submitted: ${existing.handoverCode}`,
-      message: `${ctx.actor.name} submitted handover ${existing.handoverCode} for ${existing.project.projectCode} (${existing.project.title}).`,
-      entityType: "SALES_HANDOVER",
-      entityId: handoverId,
-      actionUrl: `/handovers/${handoverId}`,
-    });
-    notifId = notif.id;
-    incomingEmail = existing.incomingEmployee.user.email;
-    incomingName = existing.incomingEmployee.user.name;
+    const emitted = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: [existing.incomingEmployee.userId],
+        actorUserId: ctx.actor.userId,
+        projectId: existing.projectId,
+        eventType: "HANDOVER_SUBMITTED",
+        title: `Shift Handover Submitted: ${existing.handoverCode}`,
+        message: `${ctx.actor.name} submitted handover ${existing.handoverCode} for ${existing.project.projectCode} (${existing.project.title}).`,
+        entityType: "SALES_HANDOVER",
+        entityId: handoverId,
+        actionUrl: `/handovers/${handoverId}`,
+        dedupeKey: "submitted",
+      },
+    ]);
+    queuedEmailIds = emitted.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -641,15 +625,9 @@ export async function submitHandover(
     });
   });
 
+  const emailStatus = await finalizeHandoverEmailDispatch(db, queuedEmailIds);
   const loaded = await findHandoverById(db, handoverId);
   if (!loaded) throw new NotFoundError("Submitted handover could not be loaded.");
-
-  const emailStatus = await dispatchHandoverEmailSafely(db, {
-    notificationId: notifId,
-    recipientEmail: incomingEmail,
-    subject: `[DoptorTech PMS] Shift Handover ${loaded.handoverCode} (${loaded.project.projectCode})`,
-    text: `Hello ${incomingName},\n\nShift handover ${loaded.handoverCode} for ${loaded.project.projectCode} has been submitted for your explicit acknowledgement.`,
-  });
 
   return toHandoverDto(loaded, emailStatus);
 }
@@ -669,8 +647,7 @@ export async function acknowledgeHandover(
   }
 
   const now = new Date();
-  let notifId: string | null = null;
-  let outgoingEmail = "";
+  let queuedEmailIds: string[] = [];
 
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "sales_handover_notes" WHERE "id" = ${handoverId}::uuid FOR UPDATE`;
@@ -711,18 +688,21 @@ export async function acknowledgeHandover(
       },
     });
 
-    const notif = await createInAppNotification(tx, {
-      userId: existing.outgoingEmployee.userId,
-      projectId: existing.projectId,
-      eventType: "HANDOVER",
-      title: `Handover Acknowledged: ${existing.handoverCode}`,
-      message: `${ctx.actor.name} acknowledged handover ${existing.handoverCode} for ${existing.project.projectCode}.`,
-      entityType: "SALES_HANDOVER",
-      entityId: handoverId,
-      actionUrl: `/handovers/${handoverId}`,
-    });
-    notifId = notif.id;
-    outgoingEmail = existing.outgoingEmployee.user.email;
+    const emitted = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: [existing.outgoingEmployee.userId],
+        actorUserId: ctx.actor.userId,
+        projectId: existing.projectId,
+        eventType: "HANDOVER_ACKNOWLEDGED",
+        title: `Handover Acknowledged: ${existing.handoverCode}`,
+        message: `${ctx.actor.name} acknowledged handover ${existing.handoverCode} for ${existing.project.projectCode}.`,
+        entityType: "SALES_HANDOVER",
+        entityId: handoverId,
+        actionUrl: `/handovers/${handoverId}`,
+        dedupeKey: "acknowledged",
+      },
+    ]);
+    queuedEmailIds = emitted.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -739,15 +719,9 @@ export async function acknowledgeHandover(
     });
   });
 
+  const emailStatus = await finalizeHandoverEmailDispatch(db, queuedEmailIds);
   const loaded = await findHandoverById(db, handoverId);
   if (!loaded) throw new NotFoundError("Acknowledged handover could not be loaded.");
-
-  const emailStatus = await dispatchHandoverEmailSafely(db, {
-    notificationId: notifId,
-    recipientEmail: outgoingEmail,
-    subject: `[DoptorTech PMS] Handover ${loaded.handoverCode} Acknowledged`,
-    text: `${ctx.actor.name} has explicitly acknowledged shift handover ${loaded.handoverCode} for ${loaded.project.projectCode}.`,
-  });
 
   return toHandoverDto(loaded, emailStatus);
 }
@@ -767,6 +741,7 @@ export async function rejectHandover(
   }
 
   const now = new Date();
+  let rejectEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "sales_handover_notes" WHERE "id" = ${handoverId}::uuid FOR UPDATE`;
 
@@ -805,16 +780,21 @@ export async function rejectHandover(
       },
     });
 
-    await createInAppNotification(tx, {
-      userId: existing.outgoingEmployee.userId,
-      projectId: existing.projectId,
-      eventType: "HANDOVER",
-      title: `Handover Returned/Rejected: ${existing.handoverCode}`,
-      message: `${ctx.actor.name} rejected handover ${existing.handoverCode} on ${existing.project.projectCode}: ${input.rejectionReason}`,
-      entityType: "SALES_HANDOVER",
-      entityId: handoverId,
-      actionUrl: `/handovers/${handoverId}`,
-    });
+    const emittedReject = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: [existing.outgoingEmployee.userId],
+        actorUserId: ctx.actor.userId,
+        projectId: existing.projectId,
+        eventType: "HANDOVER_REJECTED",
+        title: `Handover Returned/Rejected: ${existing.handoverCode}`,
+        message: `${ctx.actor.name} rejected handover ${existing.handoverCode} on ${existing.project.projectCode}: ${input.rejectionReason}`,
+        entityType: "SALES_HANDOVER",
+        entityId: handoverId,
+        actionUrl: `/handovers/${handoverId}`,
+        dedupeKey: "rejected",
+      },
+    ]);
+    rejectEmailIds = emittedReject.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -826,6 +806,8 @@ export async function rejectHandover(
       newValues: { status: "REJECTED", rejectionReason: input.rejectionReason },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, rejectEmailIds);
 
   const loaded = await findHandoverById(db, handoverId);
   if (!loaded) throw new NotFoundError("Rejected handover could not be loaded.");
@@ -887,16 +869,20 @@ export async function cancelHandover(
     });
 
     if (existing.status === "SUBMITTED") {
-      await createInAppNotification(tx, {
-        userId: existing.incomingEmployee.userId,
-        projectId: existing.projectId,
-        eventType: "HANDOVER",
-        title: `Handover Cancelled: ${existing.handoverCode}`,
-        message: `Shift handover ${existing.handoverCode} was cancelled: ${input.cancellationReason}`,
-        entityType: "SALES_HANDOVER",
-        entityId: handoverId,
-        actionUrl: `/handovers/${handoverId}`,
-      });
+      await emitNotificationEvents(tx, [
+        {
+          recipientUserIds: [existing.incomingEmployee.userId],
+          actorUserId: ctx.actor.userId,
+          projectId: existing.projectId,
+          eventType: "HANDOVER_CANCELLED",
+          title: `Handover Cancelled: ${existing.handoverCode}`,
+          message: `Shift handover ${existing.handoverCode} was cancelled: ${input.cancellationReason}`,
+          entityType: "SALES_HANDOVER",
+          entityId: handoverId,
+          actionUrl: `/handovers/${handoverId}`,
+          dedupeKey: "cancelled",
+        },
+      ]);
     }
 
     await writeSecurityAuditLog(tx, {
@@ -934,9 +920,7 @@ export async function reviseHandover(
 
   const now = new Date();
   let revisedId: string | null = null;
-  let notifId: string | null = null;
-  let recipientEmail = "";
-  let recipientName = "";
+  let queuedEmailIds: string[] = [];
 
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "sales_handover_notes" WHERE "id" = ${handoverId}::uuid FOR UPDATE`;
@@ -966,8 +950,6 @@ export async function reviseHandover(
       existing.outgoingEmployeeId,
       targetIncomingId,
     );
-    recipientEmail = incoming.user.email;
-    recipientName = incoming.user.name;
 
     if (existing.status === "SUBMITTED") {
       await tx.salesHandoverNote.update({
@@ -1018,17 +1000,21 @@ export async function reviseHandover(
     });
 
     if (input.submitImmediately) {
-      const notif = await createInAppNotification(tx, {
-        userId: incoming.userId,
-        projectId: existing.projectId,
-        eventType: "HANDOVER",
-        title: `Revised Handover Assigned: ${revision.handoverCode}`,
-        message: `${ctx.actor.name} submitted revised handover ${revision.handoverCode} (superseding ${existing.handoverCode}) for ${existing.project.projectCode}.`,
-        entityType: "SALES_HANDOVER",
-        entityId: revision.id,
-        actionUrl: `/handovers/${revision.id}`,
-      });
-      notifId = notif.id;
+      const emitted = await emitNotificationEvents(tx, [
+        {
+          recipientUserIds: [incoming.userId],
+          actorUserId: ctx.actor.userId,
+          projectId: existing.projectId,
+          eventType: "HANDOVER_REVISED",
+          title: `Revised Handover Assigned: ${revision.handoverCode}`,
+          message: `${ctx.actor.name} submitted revised handover ${revision.handoverCode} (superseding ${existing.handoverCode}) for ${existing.project.projectCode}.`,
+          entityType: "SALES_HANDOVER",
+          entityId: revision.id,
+          actionUrl: `/handovers/${revision.id}`,
+          dedupeKey: "revised",
+        },
+      ]);
+      queuedEmailIds = emitted.emailDeliveryIds;
     }
 
     await writeSecurityAuditLog(tx, {
@@ -1048,18 +1034,12 @@ export async function reviseHandover(
     throw new ConflictError("Unable to create handover revision.");
   }
 
+  const emailStatus = input.submitImmediately
+    ? await finalizeHandoverEmailDispatch(db, queuedEmailIds)
+    : undefined;
+
   const loaded = await findHandoverById(db, revisedId);
   if (!loaded) throw new NotFoundError("Revised handover could not be loaded.");
-
-  let emailStatus: HandoverDto["emailDispatchStatus"];
-  if (input.submitImmediately) {
-    emailStatus = await dispatchHandoverEmailSafely(db, {
-      notificationId: notifId,
-      recipientEmail,
-      subject: `[DoptorTech PMS] Revised Shift Handover ${loaded.handoverCode} (${loaded.project.projectCode})`,
-      text: `Hello ${recipientName},\n\nRevised shift handover ${loaded.handoverCode} for ${loaded.project.projectCode} has been submitted for your explicit acknowledgement.`,
-    });
-  }
 
   return toHandoverDto(loaded, emailStatus);
 }

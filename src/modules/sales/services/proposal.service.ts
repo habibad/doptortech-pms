@@ -4,6 +4,14 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
 import { isValidProposalStatusTransition } from "@/modules/clients/validators/crm-lifecycle";
+import {
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+} from "@/modules/notifications/services/notification-dispatcher.service";
+import {
+  getActiveUserIdsWithPermission,
+  getQueryAssignedUserIds,
+} from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
   findPaginatedProposals,
@@ -174,10 +182,11 @@ export async function createProposal(
   const initialStatus = input.sendImmediately ? "SENT" : "DRAFT";
 
   let createdProposalId: string | null = null;
+  let queuedEmailIds: string[] = [];
   for (let attempt = 0; attempt < 3; attempt++) {
     const proposalCode = generateProposalCode();
     try {
-      createdProposalId = await runInTransaction(db, async (tx) => {
+      const txResult = await runInTransaction(db, async (tx) => {
         const created = await tx.proposal.create({
           data: {
             proposalCode,
@@ -234,6 +243,28 @@ export async function createProposal(
           });
         }
 
+        let emailDeliveryIds: string[] = [];
+        if (input.sendImmediately) {
+          const [assignedUserIds, managerUserIds] = await Promise.all([
+            getQueryAssignedUserIds(tx, query.id),
+            getActiveUserIdsWithPermission(tx, PERMISSION_CODES.QUERIES_ASSIGN),
+          ]);
+          const emitted = await emitNotificationEvents(tx, [
+            {
+              recipientUserIds: [...assignedUserIds, ...managerUserIds],
+              actorUserId: ctx.actor.userId,
+              eventType: "PROPOSAL_SUBMITTED",
+              title: `Proposal Submitted: ${created.proposalCode} (v${nextVersion})`,
+              message: `${ctx.actor.name} submitted proposal ${created.proposalCode} (v${nextVersion}) for ${query.queryCode} (${totalAmount} ${input.currency}).`,
+              entityType: "PROPOSAL",
+              entityId: created.id,
+              actionUrl: `/sales/queries/${query.id}?tab=proposals`,
+              dedupeKey: `submitted-v${nextVersion}`,
+            },
+          ]);
+          emailDeliveryIds = emitted.emailDeliveryIds;
+        }
+
         await writeSecurityAuditLog(tx, {
           actorId: ctx.actor.userId,
           entityType: "PROPOSAL",
@@ -250,8 +281,10 @@ export async function createProposal(
           },
         });
 
-        return created.id;
+        return { id: created.id, emailDeliveryIds };
       });
+      createdProposalId = txResult.id;
+      queuedEmailIds = txResult.emailDeliveryIds;
       break;
     } catch (error) {
       if (isPrismaUniqueViolation(error) && attempt < 2) {
@@ -264,6 +297,8 @@ export async function createProposal(
   if (!createdProposalId) {
     throw new ConflictError("Unable to allocate a unique proposal code. Please retry.");
   }
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const loaded = await findProposalDetailById(db, createdProposalId);
   if (!loaded) {
@@ -333,6 +368,7 @@ export async function updateProposal(
     ? sumCurrencyAmounts(input.items.map((i) => i.amount))
     : Number(existing.totalAmount);
 
+  let queuedEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
     await tx.proposal.update({
       where: { id: proposalId },
@@ -390,6 +426,31 @@ export async function updateProposal(
       },
     });
 
+    if (
+      input.status &&
+      input.status !== existing.status &&
+      (nextStatus === "SENT" || nextStatus === "ACCEPTED" || nextStatus === "DECLINED")
+    ) {
+      const [assignedUserIds, managerUserIds] = await Promise.all([
+        getQueryAssignedUserIds(tx, existing.queryId),
+        getActiveUserIdsWithPermission(tx, PERMISSION_CODES.QUERIES_ASSIGN),
+      ]);
+      const emitted = await emitNotificationEvents(tx, [
+        {
+          recipientUserIds: [...assignedUserIds, ...managerUserIds],
+          actorUserId: ctx.actor.userId,
+          eventType: nextStatus === "SENT" ? "PROPOSAL_SUBMITTED" : "PROPOSAL_UPDATED",
+          title: `Proposal ${nextStatus}: ${existing.proposalCode}`,
+          message: `Proposal ${existing.proposalCode} (v${existing.versionNumber}) transitioned from ${existing.status} to ${nextStatus}.`,
+          entityType: "PROPOSAL",
+          entityId: proposalId,
+          actionUrl: `/sales/queries/${existing.queryId}?tab=proposals`,
+          dedupeKey: `status-${existing.status}-${nextStatus}`,
+        },
+      ]);
+      queuedEmailIds = emitted.emailDeliveryIds;
+    }
+
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
       entityType: "PROPOSAL",
@@ -406,6 +467,8 @@ export async function updateProposal(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const loaded = await findProposalDetailById(db, proposalId);
   if (!loaded) {

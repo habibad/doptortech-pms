@@ -2,9 +2,13 @@ import "server-only";
 import type { PrismaClient, ProjectAssignmentRole, RoleCode } from "@/generated/prisma/client";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
+import {
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+  type NotificationDispatchEvent,
+} from "@/modules/notifications/services/notification-dispatcher.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
-  createInAppNotification,
   findActiveAssignableEmployees,
   findProjectDetailById,
   isPrismaUniqueViolation,
@@ -102,6 +106,7 @@ export async function assignProjectMember(
   }
 
   const now = new Date();
+  let queuedEmailIds: string[] = [];
 
   try {
     await runInTransaction(db, async (tx) => {
@@ -152,6 +157,7 @@ export async function assignProjectMember(
       }
 
       let previousEmployeeId: string | null = null;
+      let previousUserId: string | null = null;
       if (SINGLETON_ROLES.has(input.assignmentRole)) {
         const currentSingleton = await tx.projectAssignment.findFirst({
           where: {
@@ -159,7 +165,11 @@ export async function assignProjectMember(
             assignmentRole: input.assignmentRole,
             endedAt: null,
           },
-          select: { id: true, employeeId: true },
+          select: {
+            id: true,
+            employeeId: true,
+            employee: { select: { userId: true } },
+          },
         });
         if (currentSingleton) {
           if (currentSingleton.employeeId === targetEmployee.id) {
@@ -168,6 +178,7 @@ export async function assignProjectMember(
             );
           }
           previousEmployeeId = currentSingleton.employeeId;
+          previousUserId = currentSingleton.employee.userId;
           await tx.projectAssignment.update({
             where: { id: currentSingleton.id },
             data: { endedAt: now },
@@ -217,16 +228,38 @@ export async function assignProjectMember(
         },
       });
 
-      await createInAppNotification(tx, {
-        userId: targetEmployee.userId,
-        projectId,
-        eventType: `${input.assignmentRole}_ASSIGNED`,
-        title: `Assigned as ${PROJECT_ASSIGNMENT_ROLE_LABELS[input.assignmentRole]}: ${project.projectCode}`,
-        message: `You have been assigned as ${PROJECT_ASSIGNMENT_ROLE_LABELS[input.assignmentRole]} on ${project.projectCode} (${project.title}).`,
-        entityType: "PROJECT_ASSIGNMENT",
-        entityId: created.id,
-        actionUrl: `/projects/${projectId}`,
-      });
+      const notifyEvents: NotificationDispatchEvent[] = [
+        {
+          recipientUserIds: [targetEmployee.userId],
+          actorUserId: ctx.actor.userId,
+          projectId,
+          eventType: `${input.assignmentRole}_ASSIGNED`,
+          title: `Assigned as ${PROJECT_ASSIGNMENT_ROLE_LABELS[input.assignmentRole]}: ${project.projectCode}`,
+          message: `You have been assigned as ${PROJECT_ASSIGNMENT_ROLE_LABELS[input.assignmentRole]} on ${project.projectCode} (${project.title}).`,
+          entityType: "PROJECT_ASSIGNMENT",
+          entityId: created.id,
+          actionUrl: `/projects/${projectId}`,
+          dedupeKey: `assigned`,
+        },
+      ];
+
+      if (previousUserId && previousUserId !== targetEmployee.userId) {
+        notifyEvents.push({
+          recipientUserIds: [previousUserId],
+          actorUserId: ctx.actor.userId,
+          projectId,
+          eventType: "PROJECT_ASSIGNMENT_ENDED",
+          title: `Project Role Reassigned: ${project.projectCode}`,
+          message: `Your ${PROJECT_ASSIGNMENT_ROLE_LABELS[input.assignmentRole]} assignment on ${project.projectCode} (${project.title}) has ended and been transitioned to ${targetEmployee.user.name}.`,
+          entityType: "PROJECT_ASSIGNMENT",
+          entityId: created.id,
+          actionUrl: `/projects/${projectId}`,
+          dedupeKey: `replaced`,
+        });
+      }
+
+      const emitted = await emitNotificationEvents(tx, notifyEvents);
+      queuedEmailIds = emitted.emailDeliveryIds;
 
       await writeSecurityAuditLog(tx, {
         actorId: ctx.actor.userId,
@@ -248,6 +281,8 @@ export async function assignProjectMember(
     }
     throw error;
   }
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const [detail, allEmployees] = await Promise.all([
     findProjectDetailById(db, projectId),
@@ -281,7 +316,8 @@ export async function endProjectAssignment(
       id: true,
       assignmentRole: true,
       endedAt: true,
-      employee: { select: { user: { select: { name: true } } } },
+      project: { select: { projectCode: true, title: true } },
+      employee: { select: { userId: true, user: { select: { name: true } } } },
     },
   });
   if (!existing) {
@@ -301,6 +337,7 @@ export async function endProjectAssignment(
   }
 
   const now = new Date();
+  let queuedEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
     await tx.projectAssignment.update({
       where: { id: assignmentId },
@@ -319,6 +356,22 @@ export async function endProjectAssignment(
       },
     });
 
+    const emitted = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: [existing.employee.userId],
+        actorUserId: ctx.actor.userId,
+        projectId,
+        eventType: "PROJECT_ASSIGNMENT_ENDED",
+        title: `Project Assignment Ended: ${existing.project.projectCode}`,
+        message: `Your ${PROJECT_ASSIGNMENT_ROLE_LABELS[existing.assignmentRole]} assignment on ${existing.project.projectCode} (${existing.project.title}) has been ended.`,
+        entityType: "PROJECT_ASSIGNMENT",
+        entityId: assignmentId,
+        actionUrl: `/projects/${projectId}`,
+        dedupeKey: `ended`,
+      },
+    ]);
+    queuedEmailIds = emitted.emailDeliveryIds;
+
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
       entityType: "PROJECT_ASSIGNMENT",
@@ -332,6 +385,8 @@ export async function endProjectAssignment(
       newValues: { endedAt: now.toISOString() },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const [detail, allEmployees] = await Promise.all([
     findProjectDetailById(db, projectId),

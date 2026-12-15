@@ -7,9 +7,13 @@ import {
   isValidDeliverableReviewDecision,
   TASK_STATUS_PROGRESS_MAP,
 } from "@/modules/projects/validators/project-lifecycle";
+import {
+  dispatchQueuedEmailsSafely,
+  emitNotificationEvents,
+} from "@/modules/notifications/services/notification-dispatcher.service";
+import { getTaskAssignedUserIds } from "@/modules/notifications/services/notification-recipients.service";
 import { writeSecurityAuditLog } from "@/server/auth";
 import {
-  createInAppNotification,
   findDeliverableDetailById,
   findPaginatedDeliverables,
   isPrismaUniqueViolation,
@@ -133,11 +137,12 @@ export async function submitDeliverable(
 
   const now = new Date();
   let createdDeliverableId: string | null = null;
+  let queuedEmailIds: string[] = [];
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const deliverableCode = generateDeliverableCode();
     try {
-      createdDeliverableId = await runInTransaction(db, async (tx) => {
+      const txOut = await runInTransaction(db, async (tx) => {
         await tx.$queryRaw`SELECT "id" FROM "tasks" WHERE "id" = ${input.taskId}::uuid FOR UPDATE`;
 
         const task = await tx.task.findUnique({
@@ -241,10 +246,10 @@ export async function submitDeliverable(
           },
         });
 
-        for (const pm of task.project.assignments) {
-          if (pm.employee.userId === ctx.actor.userId) continue;
-          await createInAppNotification(tx, {
-            userId: pm.employee.userId,
+        const emitted = await emitNotificationEvents(tx, [
+          {
+            recipientUserIds: task.project.assignments.map((pm) => pm.employee.userId),
+            actorUserId: ctx.actor.userId,
             projectId: task.projectId,
             eventType: "DELIVERABLE_SUBMITTED",
             title: `Deliverable Submitted: ${created.deliverableCode} (v${created.versionNumber})`,
@@ -252,8 +257,9 @@ export async function submitDeliverable(
             entityType: "DELIVERABLE",
             entityId: created.id,
             actionUrl: `/deliverables/${created.id}`,
-          });
-        }
+            dedupeKey: `v${created.versionNumber}`,
+          },
+        ]);
 
         await writeSecurityAuditLog(tx, {
           actorId: ctx.actor.userId,
@@ -269,8 +275,10 @@ export async function submitDeliverable(
           },
         });
 
-        return created.id;
+        return { id: created.id, emailDeliveryIds: emitted.emailDeliveryIds };
       });
+      createdDeliverableId = txOut.id;
+      queuedEmailIds = txOut.emailDeliveryIds;
       break;
     } catch (error) {
       if (isPrismaUniqueViolation(error) && attempt < 2) {
@@ -283,6 +291,8 @@ export async function submitDeliverable(
   if (!createdDeliverableId) {
     throw new ConflictError("Unable to generate unique deliverable code. Please retry.");
   }
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const loaded = await findDeliverableDetailById(db, createdDeliverableId);
   if (!loaded) throw new NotFoundError("Created deliverable could not be loaded.");
@@ -310,6 +320,7 @@ export async function reviewDeliverable(
   }
 
   const now = new Date();
+  let queuedEmailIds: string[] = [];
   await runInTransaction(db, async (tx) => {
     await tx.$queryRaw`SELECT "id" FROM "deliverables" WHERE "id" = ${deliverableId}::uuid FOR UPDATE`;
 
@@ -397,19 +408,24 @@ export async function reviewDeliverable(
       },
     });
 
-    if (existing.submittedBy.userId !== ctx.actor.userId) {
-      await createInAppNotification(tx, {
-        userId: existing.submittedBy.userId,
+    const taskAssigneeUserIds = await getTaskAssignedUserIds(tx, existing.taskId);
+    const emitted = await emitNotificationEvents(tx, [
+      {
+        recipientUserIds: [existing.submittedBy.userId, ...taskAssigneeUserIds],
+        actorUserId: ctx.actor.userId,
         projectId: existing.projectId,
         eventType:
           input.decision === "APPROVED" ? "DELIVERABLE_APPROVED" : "DELIVERABLE_REVISION_REQUESTED",
         title: `Deliverable ${input.decision}: ${existing.deliverableCode}`,
         message: `${ctx.actor.name} reviewed "${existing.title}" (${existing.deliverableCode} v${existing.versionNumber}) as ${input.decision}.`,
+        emailSummary: `${ctx.actor.name} reviewed deliverable "${existing.title}" (${existing.deliverableCode} v${existing.versionNumber}) on ${existing.project.projectCode} with decision: ${input.decision}.`,
         entityType: "DELIVERABLE",
         entityId: deliverableId,
         actionUrl: `/deliverables/${deliverableId}`,
-      });
-    }
+        dedupeKey: `review-${input.decision.toLowerCase()}-v${existing.versionNumber}`,
+      },
+    ]);
+    queuedEmailIds = emitted.emailDeliveryIds;
 
     await writeSecurityAuditLog(tx, {
       actorId: ctx.actor.userId,
@@ -424,6 +440,8 @@ export async function reviewDeliverable(
       },
     });
   });
+
+  await dispatchQueuedEmailsSafely(db, queuedEmailIds);
 
   const loaded = await findDeliverableDetailById(db, deliverableId);
   if (!loaded) throw new NotFoundError("Reviewed deliverable could not be loaded.");

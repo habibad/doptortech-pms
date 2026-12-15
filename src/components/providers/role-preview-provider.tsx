@@ -11,6 +11,10 @@ import {
 } from "react";
 import { ROLE_PREVIEW_CONFIG, type RoleCapability } from "@/config/navigation";
 import { getMemberById, type AgencyMember, type PreviewRole } from "@/data";
+import {
+  formatNotificationEventLabel,
+  sanitizeNotificationActionUrl,
+} from "@/modules/notifications";
 
 export interface LiveAppNotification {
   id: string;
@@ -24,36 +28,8 @@ export interface LiveAppNotification {
   isRead: boolean;
 }
 
-const EVENT_TYPE_LABELS: Record<string, string> = {
-  PROJECT_LAUNCHED: "Project Launch",
-  PROJECT_ASSIGNMENT: "Project Assignment",
-  DEVELOPER_ASSIGNED: "Developer Assignment",
-  SALES_MEMBER_ASSIGNED: "Sales Assignment",
-  SALES_BRIEF_CREATED: "Sales Brief",
-  SALES_BRIEF_VERIFIED: "Sales Brief Verified",
-  TASK_ASSIGNED: "Task Assignment",
-  TASK_STATUS_CHANGED: "Task Update",
-  DELIVERABLE_SUBMITTED: "Deliverable Review",
-  DELIVERABLE_REVIEWED: "Deliverable Review",
-  DEVELOPER_UPDATE_POSTED: "Developer Update",
-  SALES_UPDATE_POSTED: "Client Update",
-  SCOPE_CHANGE_REQUESTED: "Scope Change",
-  SCOPE_CHANGE_REVIEWED: "Scope Change",
-  CLIENT_APPROVAL_RECORDED: "Client Approval",
-  FINAL_DELIVERY_CONFIRMED: "Project Status",
-  QUERY_ASSIGNED: "Query Assignment",
-};
-
 function formatEventCategory(eventType: string): string {
-  if (eventType in EVENT_TYPE_LABELS) {
-    return EVENT_TYPE_LABELS[eventType]!;
-  }
-  return eventType
-    .toLowerCase()
-    .split("_")
-    .filter(Boolean)
-    .map((word) => word[0]!.toUpperCase() + word.slice(1))
-    .join(" ");
+  return formatNotificationEventLabel(eventType);
 }
 
 const ROLE_STORAGE_KEY = "doptortech_pms_preview_role";
@@ -135,7 +111,9 @@ export function RolePreviewProvider({ children }: { children: ReactNode }) {
           title: item.title,
           message: item.message,
           timestamp: item.createdAt,
-          href: item.actionUrl ?? (item.projectId ? `/projects/${item.projectId}` : "/notifications"),
+          href:
+            sanitizeNotificationActionUrl(item.actionUrl) ??
+            (item.projectId ? `/projects/${item.projectId}` : "/notifications"),
           isRead: item.isRead,
         })),
       );
@@ -198,6 +176,7 @@ export function RolePreviewProvider({ children }: { children: ReactNode }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ notificationIds: [id] }),
       });
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
     } catch {
       // Ignore transient error; next poll reconciles state
     }
@@ -212,6 +191,7 @@ export function RolePreviewProvider({ children }: { children: ReactNode }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({}),
       });
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
     } catch {
       // Ignore transient error
     }
