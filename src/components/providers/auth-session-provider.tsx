@@ -22,7 +22,8 @@ export function AuthSessionProvider({
   user: AuthSessionUser;
   children: ReactNode;
 }) {
-  return <AuthSessionContext.Provider value={{ user }}>{children}</AuthSessionContext.Provider>;
+  const value = useMemo(() => ({ user }), [user]);
+  return <AuthSessionContext.Provider value={value}>{children}</AuthSessionContext.Provider>;
 }
 
 export function useAuthSession(): AuthSessionUser | null {

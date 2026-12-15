@@ -1,10 +1,27 @@
+import { Suspense } from "react";
+import { PageContainer } from "@/components/layout/page-container";
+import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { MilestoneDetailView } from "@/modules/milestones/components/milestone-detail-view";
 
-export default async function MilestoneDetailPage({
+async function MilestoneDetailInner({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return <MilestoneDetailView milestoneId={id} />;
+}
+
+export default function MilestoneDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const { id } = await params;
-  return <MilestoneDetailView milestoneId={id} />;
+  return (
+    <Suspense
+      fallback={
+        <PageContainer>
+          <LoadingSkeleton rows={5} />
+        </PageContainer>
+      }
+    >
+      <MilestoneDetailInner params={params} />
+    </Suspense>
+  );
 }

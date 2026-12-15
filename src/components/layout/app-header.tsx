@@ -78,16 +78,19 @@ export function AppHeader({
   const activePreviewRole = isPreviewActive ? role : (authUser?.roles[0] ?? role);
   const activeRoleCapabilities = ROLE_PREVIEW_CONFIG[activePreviewRole] ?? capabilities;
 
+  const authUserId = authUser?.userId ?? null;
   const latestNotificationIdRef = useRef<string | null>(null);
   const unreadCountRef = useRef(0);
   const initialLoadedRef = useRef(false);
+  const summaryInFlightRef = useRef(false);
+  const lastSummaryCheckRef = useRef(0);
 
   useEffect(() => {
     unreadCountRef.current = unreadCount;
   }, [unreadCount]);
 
   useEffect(() => {
-    if (!authUser) return;
+    if (!authUserId) return;
     let cancelled = false;
 
     async function fetchFeed(announceNew: boolean) {
@@ -117,10 +120,16 @@ export function AppHeader({
       }
     }
 
-    async function checkSummaryAndSync() {
+    async function checkSummaryAndSync(force = false) {
       if (typeof document !== "undefined" && document.visibilityState !== "visible") {
         return;
       }
+      const now = Date.now();
+      if (!force && (summaryInFlightRef.current || now - lastSummaryCheckRef.current < 10_000)) {
+        return;
+      }
+      summaryInFlightRef.current = true;
+      lastSummaryCheckRef.current = now;
       try {
         const res = await fetch("/api/notifications/summary", { cache: "no-store" });
         if (!res.ok || cancelled) return;
@@ -137,21 +146,24 @@ export function AppHeader({
         }
       } catch {
         // Ignore transient errors
+      } finally {
+        summaryInFlightRef.current = false;
       }
     }
 
     void fetchFeed(false);
 
     const intervalId = window.setInterval(() => {
-      void checkSummaryAndSync();
-    }, 10_000);
+      void checkSummaryAndSync(false);
+    }, 30_000);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === "visible") {
-        void checkSummaryAndSync();
+        void checkSummaryAndSync(false);
       }
     };
     const onNotificationsChanged = () => {
+      lastSummaryCheckRef.current = Date.now();
       void fetchFeed(false);
     };
 
@@ -166,7 +178,7 @@ export function AppHeader({
       document.removeEventListener("visibilitychange", onFocusOrVisible);
       window.removeEventListener("doptortech:notifications-changed", onNotificationsChanged);
     };
-  }, [authUser, applyNotificationsPayload]);
+  }, [authUserId, applyNotificationsPayload]);
   const [quickSearch, setQuickSearch] = useState("");
   const [signingOut, setSigningOut] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
