@@ -108,6 +108,8 @@ export async function cleanupE2ETestUser(userId: string): Promise<void> {
     const empId = empRes.rows[0]?.id;
 
     if (empId) {
+      await client.query("DELETE FROM query_activities WHERE employee_id = $1::uuid", [empId]);
+      await client.query("DELETE FROM project_update_comments WHERE author_id = $1::uuid", [empId]);
       await client.query(
         "DELETE FROM audit_logs WHERE actor_id = $1::uuid OR entity_id = $1::uuid OR entity_id = $2::uuid",
         [userId, empId],
@@ -117,6 +119,11 @@ export async function cleanupE2ETestUser(userId: string): Promise<void> {
         userId,
       ]);
     }
+    await client.query(
+      "DELETE FROM notification_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE user_id = $1::uuid)",
+      [userId],
+    );
+    await client.query("DELETE FROM notifications WHERE user_id = $1::uuid", [userId]);
     await client.query("DELETE FROM password_reset_tokens WHERE user_id = $1::uuid", [userId]);
     await client.query("DELETE FROM user_sessions WHERE user_id = $1::uuid", [userId]);
     await client.query("DELETE FROM employees WHERE user_id = $1::uuid", [userId]);

@@ -71,6 +71,8 @@ function toDeliverableDto(record: DeliverableSummaryRecord): DeliverableDto {
       reviewType: r.reviewType,
       decision: r.decision,
       feedback: r.feedback,
+      revisionCause: r.revisionCause,
+      isDeveloperFault: r.isDeveloperFault,
       reviewedAt: r.reviewedAt.toISOString(),
       reviewerName: r.reviewer.user.name,
       reviewerDesignation: r.reviewer.designation,
@@ -358,6 +360,17 @@ export async function reviewDeliverable(
       },
     });
 
+    const revisionCause =
+      input.decision === "REVISION_REQUIRED"
+        ? (input.revisionCause ?? "DEVELOPER_DEFECT")
+        : null;
+    const isDeveloperFault =
+      input.decision === "REVISION_REQUIRED"
+        ? typeof input.isDeveloperFault === "boolean"
+          ? input.isDeveloperFault
+          : revisionCause !== "SCOPE_CHANGE" && revisionCause !== "CLIENT_REQUEST"
+        : false;
+
     await tx.deliverableReview.create({
       data: {
         deliverableId,
@@ -365,6 +378,8 @@ export async function reviewDeliverable(
         reviewType: input.reviewType,
         decision: input.decision,
         feedback: input.feedback,
+        revisionCause,
+        isDeveloperFault,
         reviewedAt: now,
       },
     });

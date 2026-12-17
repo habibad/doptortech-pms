@@ -1,5 +1,2 @@
-export const REFUNDS_MODULE = {
-  id: "refunds",
-  name: "Refund Management",
-  status: "foundation",
-} as const;
+export * from "./types/refund.types";
+export * from "./validators/refund.validators";

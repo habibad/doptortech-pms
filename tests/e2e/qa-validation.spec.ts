@@ -12,6 +12,7 @@ import {
 import {
   cleanupE2EFixtureByClientPrefix,
   seedE2EConfirmedDeal,
+  seedE2EPendingCancellation,
   seedE2EProjectFixture,
   seedE2ESubmittedHandover,
   type StageBE2EFixtureIds,
@@ -27,6 +28,7 @@ let qaPmUser: ProvisionedE2EUser;
 let qaSmUser: ProvisionedE2EUser;
 let qaProjectFixture: StageBE2EFixtureIds;
 let qaHandoverFixture: { handoverId: string; handoverCode: string };
+let qaCancellationFixture: { cancellationId: string; cancellationCode: string };
 
 test.beforeAll(async () => {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -51,6 +53,12 @@ test.beforeAll(async () => {
     projectId: qaProjectFixture.projectId!,
     outgoingUserId: qaSmUser.userId,
     incomingUserId: qaUser.userId,
+  });
+  qaCancellationFixture = await seedE2EPendingCancellation({
+    projectId: qaProjectFixture.projectId!,
+    requestedByUserId: qaPmUser.userId,
+    firstEmployeeUserId: qaDevUser.userId,
+    secondEmployeeUserId: qaSmUser.userId,
   });
 });
 
@@ -250,7 +258,7 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await assertNoHorizontalOverflow(page, "Performance Dashboard");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "15-performance-dashboard.png") });
 
-    await page.goto("/performance/emp-fahim");
+    await page.goto("/performance/kpis");
     await expect(page.getByText("Approved Deliverable Completion")).toBeVisible();
     await expect(page.getByText("On-time Task Completion")).toBeVisible();
     await expect(page.getByText("Revision / Rework Score")).toBeVisible();
@@ -258,19 +266,17 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await expect(page.getByText(/QA Pass Rate/i)).toHaveCount(0);
 
     // 16. Cancellation Detail + 100% validation
-    await page.goto("/cancellations/can-002");
-    await expect(page.getByText("Total: 100% ✓ Valid")).toBeVisible();
+    await page.goto(`/cancellations/${qaCancellationFixture.cancellationId}`);
+    await expect(page.getByText("Total: 100.00% ✓ Valid")).toBeVisible();
     await assertNoHorizontalOverflow(page, "Cancellation Detail");
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "16-cancellation-detail.png") });
 
-    const firstInput = page.getByLabel(/Responsibility percentage for/i).first();
+    const firstInput = page.getByLabel("Responsibility share 1");
     await firstInput.fill("40");
-    await expect(page.getByText("Total: 90% (Must equal 100%)")).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: "Approve Cancellation (Admin / CEO)" }),
-    ).toBeDisabled();
+    await expect(page.getByText("Total: 90.00% (Must equal 100%)")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save 100% Allocation" })).toBeDisabled();
     await firstInput.fill("50");
-    await expect(page.getByText("Total: 100% ✓ Valid")).toBeVisible();
+    await expect(page.getByText("Total: 100.00% ✓ Valid")).toBeVisible();
 
     // 17. Monthly Reports
     await page.goto("/reports/monthly");

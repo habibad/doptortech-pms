@@ -1,5 +1,2 @@
-export const PERFORMANCE_MODULE = {
-  id: "performance",
-  name: "Employee Performance & KPI",
-  status: "foundation",
-} as const;
+export * from "./types/kpi.types";
+export * from "./validators/kpi.validators";

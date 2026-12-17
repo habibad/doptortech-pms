@@ -1,5 +1,2 @@
-export const CANCELLATIONS_MODULE = {
-  id: "cancellations",
-  name: "Project Cancellations",
-  status: "foundation",
-} as const;
+export * from "./types/cancellation.types";
+export * from "./validators/cancellation.validators";

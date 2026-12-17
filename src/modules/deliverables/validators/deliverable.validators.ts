@@ -1,7 +1,10 @@
 import { z } from "zod";
 import type { DeliverableReviewType, DeliverableStatus } from "@/generated/prisma/enums";
 import { idSchema, paginationSchema } from "@/lib/validations/common";
-import { DELIVERABLE_TYPES } from "../types/deliverable.types";
+import {
+  DELIVERABLE_REVISION_CAUSES,
+  DELIVERABLE_TYPES,
+} from "../types/deliverable.types";
 
 export const DELIVERABLE_STATUSES = [
   "SUBMITTED",
@@ -52,6 +55,8 @@ export const reviewDeliverableSchema = z
     decision: z.enum(["UNDER_REVIEW", "APPROVED", "REVISION_REQUIRED"]),
     reviewType: z.enum(DELIVERABLE_REVIEW_TYPES).default("INTERNAL_REVIEW"),
     feedback: z.string().trim().min(3, "Review feedback is required.").max(4000),
+    revisionCause: z.enum(DELIVERABLE_REVISION_CAUSES).optional().nullable(),
+    isDeveloperFault: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.decision === "REVISION_REQUIRED" && data.feedback.trim().length < 5) {

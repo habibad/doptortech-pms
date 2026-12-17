@@ -54,6 +54,8 @@ export const DELIVERABLE_SUMMARY_SELECT = {
       reviewType: true,
       decision: true,
       feedback: true,
+      revisionCause: true,
+      isDeveloperFault: true,
       reviewedAt: true,
       reviewer: {
         select: {

@@ -156,6 +156,20 @@ export interface SmtpEnv {
   from?: string;
 }
 
+export interface ReportingEnv {
+  reportingTimezone: string;
+  defaultCurrency: string;
+}
+
+export function isValidIanaTimeZone(timeZone: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function formatZodIssues(error: z.ZodError): string {
   return error.issues
     .map((issue) => `${issue.path.join(".") || "env"}: ${issue.message}`)
@@ -358,5 +372,32 @@ export function getSmtpEnv(): SmtpEnv {
     user: d.SMTP_USER,
     pass: d.SMTP_PASS,
     from: d.SMTP_FROM,
+  };
+}
+
+/**
+ * Returns the validated organization reporting timezone (defaults to `Asia/Dhaka`)
+ * and reporting currency (`USD`). Rejects invalid IANA timezones fail-closed.
+ */
+export function getReportingEnv(): ReportingEnv {
+  const rawTz =
+    process.env.REPORTING_TIMEZONE?.trim() ||
+    process.env.APP_TIMEZONE?.trim() ||
+    "Asia/Dhaka";
+
+  if (!isValidIanaTimeZone(rawTz)) {
+    throw new Error(
+      `Invalid reporting timezone configuration "${rawTz}". Set a valid IANA timezone such as "Asia/Dhaka" or "UTC".`,
+    );
+  }
+
+  const rawCurrency = (process.env.REPORTING_CURRENCY?.trim() || "USD").toUpperCase();
+  if (!/^[A-Z]{3}$/.test(rawCurrency)) {
+    throw new Error(`Invalid REPORTING_CURRENCY "${rawCurrency}". Must be a 3-letter ISO currency code.`);
+  }
+
+  return {
+    reportingTimezone: rawTz,
+    defaultCurrency: rawCurrency,
   };
 }

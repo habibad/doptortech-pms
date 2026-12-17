@@ -41,6 +41,9 @@ export function DeliverableDetailView({ deliverableId }: { deliverableId: string
 
   const [reviewOpen, setReviewOpen] = useState(false);
   const [decision, setDecision] = useState<"APPROVED" | "UNDER_REVIEW" | "REVISION_REQUIRED">("APPROVED");
+  const [revisionCause, setRevisionCause] = useState<
+    "DEVELOPER_DEFECT" | "SCOPE_CHANGE" | "CLIENT_REQUEST" | "REQUIREMENT_CLARIFICATION"
+  >("DEVELOPER_DEFECT");
   const [feedback, setFeedback] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -117,6 +120,7 @@ export function DeliverableDetailView({ deliverableId }: { deliverableId: string
         body: JSON.stringify({
           decision,
           reviewType: "INTERNAL_REVIEW",
+          ...(decision === "REVISION_REQUIRED" ? { revisionCause } : {}),
           feedback,
         }),
       });
@@ -270,6 +274,29 @@ export function DeliverableDetailView({ deliverableId }: { deliverableId: string
                 <option value="REVISION_REQUIRED">Request Revision</option>
               </select>
             </div>
+            {decision === "REVISION_REQUIRED" ? (
+              <div className="space-y-1">
+                <Label>Revision Cause (KPI Attribution)</Label>
+                <select
+                  value={revisionCause}
+                  onChange={(e) =>
+                    setRevisionCause(
+                      e.target.value as
+                        | "DEVELOPER_DEFECT"
+                        | "SCOPE_CHANGE"
+                        | "CLIENT_REQUEST"
+                        | "REQUIREMENT_CLARIFICATION",
+                    )
+                  }
+                  className={SELECT_CLS}
+                >
+                  <option value="DEVELOPER_DEFECT">Developer Defect / Quality Issue (Developer Fault)</option>
+                  <option value="SCOPE_CHANGE">Approved Scope Change (Non-Fault)</option>
+                  <option value="CLIENT_REQUEST">New Client Request (Non-Fault)</option>
+                  <option value="REQUIREMENT_CLARIFICATION">Requirement Clarification (Non-Fault)</option>
+                </select>
+              </div>
+            ) : null}
             <div className="space-y-1">
               <Label>Review Feedback *</Label>
               <Textarea

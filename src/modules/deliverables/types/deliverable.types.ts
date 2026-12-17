@@ -20,11 +20,22 @@ export const DELIVERABLE_TYPE_LABELS: Record<string, string> = {
   OTHER: "Other Deliverable",
 };
 
+export const DELIVERABLE_REVISION_CAUSES = [
+  "DEVELOPER_DEFECT",
+  "SCOPE_CHANGE",
+  "CLIENT_REQUEST",
+  "REQUIREMENT_CLARIFICATION",
+] as const;
+
+export type DeliverableRevisionCause = (typeof DELIVERABLE_REVISION_CAUSES)[number];
+
 export interface DeliverableReviewDto {
   id: string;
   reviewType: DeliverableReviewType;
   decision: DeliverableStatus;
   feedback: string;
+  revisionCause: string | null;
+  isDeveloperFault: boolean;
   reviewedAt: string;
   reviewerName: string;
   reviewerDesignation: string;

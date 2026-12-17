@@ -3,6 +3,7 @@ import { ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import type { DbClientLike } from "@/server/auth/audit";
 import {
   hasAllPermissions,
+  hasAnyPermission,
   hasPermission,
   recordAuthorizationDenied,
 } from "@/server/security/authorization";
@@ -1496,4 +1497,417 @@ export async function assertCanRecordClientInteraction(
   if (target.queryId) {
     await assertCanMutateQuery(db, actor, target.queryId, audit);
   }
+}
+
+/**
+ * Checks whether the actor has cancellation governance visibility.
+ */
+export async function assertCanViewCancellations(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const allowed = hasAnyPermission(actor, [
+    PERMISSION_CODES.CANCELLATIONS_APPROVE,
+    PERMISSION_CODES.REFUNDS_PROCESS,
+    PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+    PERMISSION_CODES.PROJECTS_LAUNCH,
+    PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
+    PERMISSION_CODES.SYSTEM_MANAGE,
+  ]);
+  if (allowed) {
+    return;
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "PROJECT_CANCELLATION",
+    entityId: "00000000-0000-0000-0000-000000000000",
+    ipAddress: audit?.ipAddress,
+    operation: "cancellation_view_forbidden",
+  });
+  throw new ForbiddenError("You do not have permission to view project cancellations.");
+}
+
+/**
+ * Enforces cancellation request creation authority (`cancellations:approve`, `system:manage`,
+ * or Project Assigner / active PM / active Sales Manager on that project).
+ * Developers and Sales Members are blocked.
+ */
+export async function assertCanRequestCancellation(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to request cancellation.");
+  }
+
+  if (
+    hasAnyPermission(actor, [
+      PERMISSION_CODES.CANCELLATIONS_APPROVE,
+      PERMISSION_CODES.SYSTEM_MANAGE,
+      PERMISSION_CODES.PROJECTS_LAUNCH,
+    ])
+  ) {
+    return;
+  }
+
+  if (
+    hasAnyPermission(actor, [
+      PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+      PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
+    ])
+  ) {
+    const assignment = await db.projectAssignment.findFirst({
+      where: {
+        projectId,
+        employeeId: actor.employeeId,
+        assignmentRole: { in: ["PROJECT_MANAGER", "SALES_MANAGER"] },
+        endedAt: null,
+      },
+      select: { id: true },
+    });
+    if (assignment) {
+      return;
+    }
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "PROJECT_CANCELLATION",
+    entityId: projectId,
+    ipAddress: audit?.ipAddress,
+    operation: "cancellation_request_forbidden",
+  });
+  throw new ForbiddenError(
+    "Only an authorized Admin, Project Assigner, or assigned Project/Sales Manager may request project cancellation.",
+  );
+}
+
+/**
+ * Enforces responsibility allocation drafting/editing authority before Admin approval.
+ */
+export async function assertCanEditResponsibilityAllocations(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  cancellationId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const cancellation = await db.projectCancellation.findUnique({
+    where: { id: cancellationId },
+    select: { id: true, projectId: true },
+  });
+  if (!cancellation) {
+    throw new NotFoundError("Cancellation record not found.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required.");
+  }
+
+  if (
+    hasAnyPermission(actor, [
+      PERMISSION_CODES.CANCELLATIONS_APPROVE,
+      PERMISSION_CODES.SYSTEM_MANAGE,
+      PERMISSION_CODES.PROJECTS_LAUNCH,
+    ])
+  ) {
+    return;
+  }
+
+  if (
+    hasAnyPermission(actor, [
+      PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+      PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
+    ])
+  ) {
+    const assignment = await db.projectAssignment.findFirst({
+      where: {
+        projectId: cancellation.projectId,
+        employeeId: actor.employeeId,
+        assignmentRole: { in: ["PROJECT_MANAGER", "SALES_MANAGER"] },
+        endedAt: null,
+      },
+      select: { id: true },
+    });
+    if (assignment) {
+      return;
+    }
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "PROJECT_CANCELLATION",
+    entityId: cancellationId,
+    ipAddress: audit?.ipAddress,
+    operation: "responsibility_allocation_edit_forbidden",
+  });
+  throw new ForbiddenError(
+    "You are not authorized to modify responsibility allocations for this cancellation.",
+  );
+}
+
+/**
+ * Strictly requires `cancellations:approve` for approving/rejecting cancellations and locking responsibility shares.
+ */
+export async function assertCanApproveOrRejectCancellation(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  cancellationId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!hasPermission(actor, PERMISSION_CODES.CANCELLATIONS_APPROVE)) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT_CANCELLATION",
+      entityId: cancellationId,
+      ipAddress: audit?.ipAddress,
+      operation: "cancellation_approve_reject_forbidden",
+      required: [PERMISSION_CODES.CANCELLATIONS_APPROVE],
+    });
+    throw new ForbiddenError("Only an authorized Admin / CEO may approve or reject cancellations.");
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to approve or reject cancellations.");
+  }
+}
+
+/**
+ * Enforces `refunds:process` RBAC for viewing, requesting, reviewing, processing, and rejecting refunds.
+ */
+export async function assertCanManageRefunds(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  entityId = "00000000-0000-0000-0000-000000000000",
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!hasPermission(actor, PERMISSION_CODES.REFUNDS_PROCESS)) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "REFUND",
+      entityId,
+      ipAddress: audit?.ipAddress,
+      operation: "refund_manage_forbidden",
+      required: [PERMISSION_CODES.REFUNDS_PROCESS],
+    });
+    throw new ForbiddenError("You do not have permission to access or process financial refunds.");
+  }
+}
+
+/**
+ * Enforces strict employee KPI access:
+ * - Admins / Publishers (`system:manage`, `reports:publish`, `cancellations:approve`) & PMs (`tasks:manage`)
+ *   may inspect developer KPI records.
+ * - Any other user (including Developers) may ONLY read their own `actor.employeeId` KPI record.
+ */
+export async function assertCanReadEmployeeKpi(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  targetEmployeeId?: string,
+  audit?: PolicyAuditContext,
+): Promise<{ agencyWideRead: boolean }> {
+  const agencyWideRead = hasAnyPermission(actor, [
+    PERMISSION_CODES.SYSTEM_MANAGE,
+    PERMISSION_CODES.REPORTS_PUBLISH,
+    PERMISSION_CODES.CANCELLATIONS_APPROVE,
+    PERMISSION_CODES.TASKS_MANAGE,
+  ]);
+
+  if (agencyWideRead) {
+    return { agencyWideRead: true };
+  }
+
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required to view KPI records.");
+  }
+
+  if (targetEmployeeId && targetEmployeeId !== actor.employeeId) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "EMPLOYEE_KPI",
+      entityId: targetEmployeeId,
+      ipAddress: audit?.ipAddress,
+      operation: "kpi_cross_employee_access_blocked",
+    });
+    throw new ForbiddenError("You can only access your own KPI performance record.");
+  }
+
+  return { agencyWideRead: false };
+}
+
+/**
+ * Enforces calculation, publishing, and KPI formula management authority (`system:manage` or `reports:publish`).
+ */
+export async function assertCanManageKpis(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  entityId = "00000000-0000-0000-0000-000000000000",
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  const allowed = hasAnyPermission(actor, [
+    PERMISSION_CODES.SYSTEM_MANAGE,
+    PERMISSION_CODES.REPORTS_PUBLISH,
+  ]);
+  if (!allowed) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "EMPLOYEE_KPI",
+      entityId,
+      ipAddress: audit?.ipAddress,
+      operation: "kpi_manage_forbidden",
+      required: [PERMISSION_CODES.REPORTS_PUBLISH],
+    });
+    throw new ForbiddenError(
+      "Only authorized Admin / CEO or KPI administrators may calculate, publish, or modify KPI formulas.",
+    );
+  }
+}
+
+export type StageFReportScope =
+  | "MONTHLY_EXECUTIVE"
+  | "SALES_CRM"
+  | "PROJECT_DELIVERY"
+  | "EMPLOYEE_PERFORMANCE"
+  | "CANCELLATION_REFUND"
+  | "REFUND_LEDGER";
+
+export interface ReportVisibilityCapabilities {
+  canPublishReports: boolean;
+  canViewSalesAnalytics: boolean;
+  canViewProjectAnalytics: boolean;
+  canViewDeveloperKpis: boolean;
+  canViewSalesWorkload: boolean;
+  canViewCancellationStats: boolean;
+  canViewFinancialRefunds: boolean;
+}
+
+export function getReportVisibilityCapabilities(
+  actor: AuthorizationContext,
+): ReportVisibilityCapabilities {
+  const canPublishReports = hasAnyPermission(actor, [
+    PERMISSION_CODES.REPORTS_PUBLISH,
+    PERMISSION_CODES.SYSTEM_MANAGE,
+  ]);
+  return {
+    canPublishReports,
+    canViewSalesAnalytics:
+      canPublishReports || hasPermission(actor, PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF),
+    canViewProjectAnalytics:
+      canPublishReports ||
+      hasAnyPermission(actor, [
+        PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+        PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+      ]),
+    canViewDeveloperKpis:
+      canPublishReports || hasPermission(actor, PERMISSION_CODES.TASKS_MANAGE),
+    canViewSalesWorkload:
+      canPublishReports || hasPermission(actor, PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF),
+    canViewCancellationStats:
+      canPublishReports ||
+      hasAnyPermission(actor, [
+        PERMISSION_CODES.CANCELLATIONS_APPROVE,
+        PERMISSION_CODES.REFUNDS_PROCESS,
+        PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+        PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
+      ]),
+    canViewFinancialRefunds:
+      canPublishReports || hasPermission(actor, PERMISSION_CODES.REFUNDS_PROCESS),
+  };
+}
+
+/**
+ * Enforces domain-level read permissions for Stage F analytics & reporting endpoints.
+ * Prevents Developers, unauthorized Sales Members, and cross-domain roles from inspecting restricted data.
+ */
+export async function assertCanReadReportScope(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  scope: StageFReportScope,
+  audit?: PolicyAuditContext,
+): Promise<ReportVisibilityCapabilities> {
+  const caps = getReportVisibilityCapabilities(actor);
+
+  let allowed = false;
+  switch (scope) {
+    case "MONTHLY_EXECUTIVE":
+      allowed =
+        caps.canPublishReports ||
+        hasAnyPermission(actor, [
+          PERMISSION_CODES.PROJECTS_CONFIRM_DELIVERY,
+          PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+          PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
+        ]);
+      break;
+    case "SALES_CRM":
+      allowed = caps.canViewSalesAnalytics;
+      break;
+    case "PROJECT_DELIVERY":
+      allowed = caps.canViewProjectAnalytics;
+      break;
+    case "EMPLOYEE_PERFORMANCE":
+      allowed = caps.canViewDeveloperKpis || caps.canViewSalesWorkload;
+      break;
+    case "CANCELLATION_REFUND":
+      allowed = caps.canViewCancellationStats;
+      break;
+    case "REFUND_LEDGER":
+      allowed = caps.canViewFinancialRefunds;
+      break;
+  }
+
+  if (allowed) {
+    return caps;
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "MONTHLY_REPORT",
+    entityId: "00000000-0000-0000-0000-000000000000",
+    ipAddress: audit?.ipAddress,
+    operation: `report_read_${scope.toLowerCase()}_forbidden`,
+    required: [PERMISSION_CODES.REPORTS_PUBLISH],
+  });
+  throw new ForbiddenError(`You do not have permission to access ${scope} reports.`);
+}
+
+/**
+ * Enforces draft creation, recalculation, correction versioning, and publishing authority (`reports:publish`).
+ */
+export async function assertCanManageReports(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  entityId = "00000000-0000-0000-0000-000000000000",
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (
+    hasAnyPermission(actor, [
+      PERMISSION_CODES.REPORTS_PUBLISH,
+      PERMISSION_CODES.SYSTEM_MANAGE,
+    ])
+  ) {
+    return;
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "MONTHLY_REPORT",
+    entityId,
+    ipAddress: audit?.ipAddress,
+    operation: "report_manage_forbidden",
+    required: [PERMISSION_CODES.REPORTS_PUBLISH],
+  });
+  throw new ForbiddenError(
+    "Only authorized Admin / CEO report publishers may generate, version, or publish official reports.",
+  );
 }

@@ -240,9 +240,9 @@ export async function listEmailDeliveries(
     items: res.items.map((d) => ({
       id: d.id,
       notificationId: d.notificationId,
-      eventType: d.notification.eventType,
-      title: d.notification.title,
-      recipientName: d.notification.user.name,
+      eventType: d.notification?.eventType ?? "SYSTEM_EVENT",
+      title: d.notification?.title ?? d.subject,
+      recipientName: d.notification?.user?.name ?? d.recipientEmail,
       recipientEmail: d.recipientEmail,
       subject: d.subject,
       deliveryStatus: d.deliveryStatus,

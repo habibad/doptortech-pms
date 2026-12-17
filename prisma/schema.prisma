@@ -207,12 +207,21 @@ enum RefundStatus {
   PENDING
   UNDER_REVIEW
   PROCESSED
+  FAILED
   REJECTED
 }
 
 enum MonthlyReportStatus {
   DRAFT
   PUBLISHED
+}
+
+enum ReportType {
+  MONTHLY_EXECUTIVE
+  SALES_CRM
+  PROJECT_DELIVERY
+  EMPLOYEE_PERFORMANCE
+  CANCELLATION_REFUND
 }
 
 enum NotificationDeliveryChannel {
@@ -432,9 +441,16 @@ model Employee {
   kpiResults                  EmployeeKpiResult[]
   cancellationsRequested      ProjectCancellation[]       @relation("CancellationRequestedBy")
   cancellationsApproved       ProjectCancellation[]       @relation("CancellationApprovedBy")
+  cancellationsRejected       ProjectCancellation[]       @relation("CancellationRejectedBy")
   responsibilityAllocations   ResponsibilityAllocation[]  @relation("ResponsibilityEmployee")
   responsibilityReviews       ResponsibilityAllocation[]  @relation("ResponsibilityReviewedBy")
-  processedRefunds            Refund[]
+  allocationHistoryChanges    ResponsibilityAllocationHistory[]
+  requestedRefunds            Refund[]                    @relation("RefundRequestedBy")
+  approvedRefunds             Refund[]                    @relation("RefundApprovedBy")
+  processedRefunds            Refund[]                    @relation("RefundProcessedBy")
+  refundTransactionEvents     RefundTransactionEvent[]
+  calculatedKpiResults        EmployeeKpiResult[]         @relation("KpiCalculatedBy")
+  publishedKpiResults         EmployeeKpiResult[]         @relation("KpiPublishedBy")
   generatedMonthlyReports     MonthlyReport[]             @relation("ReportGeneratedBy")
   publishedMonthlyReports     MonthlyReport[]             @relation("ReportPublishedBy")
   monthlyEmployeeReports      MonthlyEmployeeReport[]
@@ -580,6 +596,8 @@ model ClientQuery {
 
   @@index([clientId])
   @@index([status, receivedAt(sort: Desc)])
+  @@index([receivedAt])
+  @@index([qualifiedAt])
   @@map("client_queries")
 }
 
@@ -715,6 +733,8 @@ model Deal {
   projects         Project[]
 
   @@index([status])
+  @@index([status, confirmedAt])
+  @@index([status, lostAt])
   @@map("deals")
 }
 
@@ -799,6 +819,9 @@ model Project {
   @@index([clientId])
   @@index([dealId])
   @@index([status, deadline])
+  @@index([launchDate])
+  @@index([deliveredAt])
+  @@index([cancelledAt])
   @@map("projects")
 }
 
@@ -1299,13 +1322,15 @@ model Deliverable {
 }
 
 model DeliverableReview {
-  id            String                @id @default(uuid()) @db.Uuid
-  deliverableId String                @map("deliverable_id") @db.Uuid
-  reviewerId    String                @map("reviewer_id") @db.Uuid
-  reviewType    DeliverableReviewType @map("review_type")
-  decision      DeliverableStatus
-  feedback      String                @db.Text
-  reviewedAt    DateTime              @default(now()) @map("reviewed_at") @db.Timestamptz(6)
+  id               String                @id @default(uuid()) @db.Uuid
+  deliverableId    String                @map("deliverable_id") @db.Uuid
+  reviewerId       String                @map("reviewer_id") @db.Uuid
+  reviewType       DeliverableReviewType @map("review_type")
+  decision         DeliverableStatus
+  feedback         String                @db.Text
+  revisionCause    String?               @map("revision_cause") @db.VarChar(60)
+  isDeveloperFault Boolean               @default(true) @map("is_developer_fault")
+  reviewedAt       DateTime              @default(now()) @map("reviewed_at") @db.Timestamptz(6)
 
   deliverable Deliverable @relation(fields: [deliverableId], references: [id], onDelete: Restrict)
   reviewer    Employee    @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
@@ -1371,24 +1396,33 @@ model ReportingPeriod {
 }
 
 model EmployeeKpiResult {
-  id               String          @id @default(uuid()) @db.Uuid
-  employeeId       String          @map("employee_id") @db.Uuid
-  roleId           String          @map("role_id") @db.Uuid
-  periodId         String          @map("period_id") @db.Uuid
-  formulaVersionId String          @map("formula_version_id") @db.Uuid
-  finalScore       Decimal?        @map("final_score") @db.Decimal(6, 2)
-  resultStatus     KpiResultStatus @map("result_status")
-  calculatedAt     DateTime        @default(now()) @map("calculated_at") @db.Timestamptz(6)
-  publishedAt      DateTime?       @map("published_at") @db.Timestamptz(6)
+  id                  String          @id @default(uuid()) @db.Uuid
+  employeeId          String          @map("employee_id") @db.Uuid
+  roleId              String          @map("role_id") @db.Uuid
+  periodId            String          @map("period_id") @db.Uuid
+  formulaVersionId    String          @map("formula_version_id") @db.Uuid
+  calculationVersion  Int             @default(1) @map("calculation_version")
+  isLatest            Boolean         @default(true) @map("is_latest")
+  finalScore          Decimal?        @map("final_score") @db.Decimal(6, 2)
+  resultStatus        KpiResultStatus @map("result_status")
+  calculatedById      String?         @map("calculated_by") @db.Uuid
+  publishedById       String?         @map("published_by") @db.Uuid
+  notes               String?         @db.Text
+  calculationEvidence Json?           @map("calculation_evidence")
+  calculatedAt        DateTime        @default(now()) @map("calculated_at") @db.Timestamptz(6)
+  publishedAt         DateTime?       @map("published_at") @db.Timestamptz(6)
 
   employee       Employee                  @relation(fields: [employeeId], references: [id], onDelete: Restrict)
   role           Role                      @relation(fields: [roleId], references: [id], onDelete: Restrict)
   period         ReportingPeriod           @relation(fields: [periodId], references: [id], onDelete: Restrict)
   formulaVersion KpiFormulaVersion         @relation(fields: [formulaVersionId], references: [id], onDelete: Restrict)
+  calculatedBy   Employee?                 @relation("KpiCalculatedBy", fields: [calculatedById], references: [id], onDelete: Restrict)
+  publishedBy    Employee?                 @relation("KpiPublishedBy", fields: [publishedById], references: [id], onDelete: Restrict)
   metricResults  EmployeeKpiMetricResult[]
   monthlyReports MonthlyEmployeeReport[]
 
-  @@unique([employeeId, roleId, periodId, formulaVersionId])
+  @@unique([employeeId, roleId, periodId, formulaVersionId, calculationVersion])
+  @@index([employeeId, periodId, isLatest])
   @@map("employee_kpi_results")
 }
 
@@ -1428,26 +1462,33 @@ model ProjectCancellation {
   reasonId             String                     @map("reason_id") @db.Uuid
   requestedById        String                     @map("requested_by") @db.Uuid
   approvedById         String?                    @map("approved_by") @db.Uuid
+  rejectedById         String?                    @map("rejected_by") @db.Uuid
   cancellationDetails  String                     @map("cancellation_details") @db.Text
+  evidenceReference    String?                    @map("evidence_reference") @db.VarChar(500)
+  rejectionReason      String?                    @map("rejection_reason") @db.Text
   originalProjectValue Decimal                    @map("original_project_value") @db.Decimal(14, 2)
   approvedRefundAmount Decimal                    @default(0) @map("approved_refund_amount") @db.Decimal(14, 2)
   currency             String                     @default("USD") @db.VarChar(3)
   approvalStatus       CancellationApprovalStatus @default(PENDING_ADMIN_APPROVAL) @map("status")
   requestedAt          DateTime                   @default(now()) @map("requested_at") @db.Timestamptz(6)
   approvedAt           DateTime?                  @map("approved_at") @db.Timestamptz(6)
+  rejectedAt           DateTime?                  @map("rejected_at") @db.Timestamptz(6)
   cancelledAt          DateTime?                  @map("cancelled_at") @db.Timestamptz(6)
   createdAt            DateTime                   @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt            DateTime                   @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  project     Project                    @relation(fields: [projectId], references: [id], onDelete: Restrict)
-  reason      CancellationReason         @relation(fields: [reasonId], references: [id], onDelete: Restrict)
-  requestedBy Employee                   @relation("CancellationRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
-  approvedBy  Employee?                  @relation("CancellationApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
-  allocations ResponsibilityAllocation[]
-  refunds     Refund[]
+  project           Project                           @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  reason            CancellationReason                @relation(fields: [reasonId], references: [id], onDelete: Restrict)
+  requestedBy       Employee                          @relation("CancellationRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  approvedBy        Employee?                         @relation("CancellationApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  rejectedBy        Employee?                         @relation("CancellationRejectedBy", fields: [rejectedById], references: [id], onDelete: Restrict)
+  allocations       ResponsibilityAllocation[]
+  allocationHistory ResponsibilityAllocationHistory[]
+  refunds           Refund[]
 
   @@index([projectId])
   @@index([approvalStatus])
+  @@index([cancelledAt])
   @@map("project_cancellations")
 }
 
@@ -1472,36 +1513,90 @@ model ResponsibilityAllocation {
   @@map("responsibility_allocations")
 }
 
+model ResponsibilityAllocationHistory {
+  id             String   @id @default(uuid()) @db.Uuid
+  cancellationId String   @map("cancellation_id") @db.Uuid
+  employeeId     String?  @map("employee_id") @db.Uuid
+  changedById    String   @map("changed_by") @db.Uuid
+  action         String   @db.VarChar(40)
+  oldShare       Decimal? @map("old_share") @db.Decimal(5, 2)
+  newShare       Decimal? @map("new_share") @db.Decimal(5, 2)
+  justification  String   @db.Text
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  cancellation ProjectCancellation @relation(fields: [cancellationId], references: [id], onDelete: Restrict)
+  changedBy    Employee            @relation(fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([cancellationId, createdAt])
+  @@map("responsibility_allocation_history")
+}
+
 model Refund {
   id               String       @id @default(uuid()) @db.Uuid
   refundCode       String       @unique @map("refund_code") @db.VarChar(32)
   cancellationId   String       @map("cancellation_id") @db.Uuid
+  requestedById    String?      @map("requested_by") @db.Uuid
+  approvedById     String?      @map("approved_by") @db.Uuid
   processedById    String?      @map("processed_by") @db.Uuid
   refundAmount     Decimal      @map("refund_amount") @db.Decimal(14, 2)
   currency         String       @default("USD") @db.VarChar(3)
   refundPercentage Decimal      @map("refund_percentage") @db.Decimal(5, 2)
+  refundReason     String?      @map("refund_reason") @db.Text
+  paymentMethod    String?      @map("payment_method") @db.VarChar(80)
   paymentReference String?      @map("payment_reference") @db.VarChar(120)
+  failureReason    String?      @map("failure_reason") @db.Text
+  rejectionReason  String?      @map("rejection_reason") @db.Text
   status           RefundStatus @default(PENDING)
+  approvedAt       DateTime?    @map("approved_at") @db.Timestamptz(6)
   processedAt      DateTime?    @map("processed_at") @db.Timestamptz(6)
   createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  cancellation ProjectCancellation @relation(fields: [cancellationId], references: [id], onDelete: Restrict)
-  processedBy  Employee?           @relation(fields: [processedById], references: [id], onDelete: Restrict)
+  cancellation ProjectCancellation      @relation(fields: [cancellationId], references: [id], onDelete: Restrict)
+  requestedBy  Employee?                @relation("RefundRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  approvedBy   Employee?                @relation("RefundApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  processedBy  Employee?                @relation("RefundProcessedBy", fields: [processedById], references: [id], onDelete: Restrict)
+  events       RefundTransactionEvent[]
 
   @@index([cancellationId])
+  @@index([status, processedAt])
   @@map("refunds")
 }
 
+model RefundTransactionEvent {
+  id               String   @id @default(uuid()) @db.Uuid
+  refundId         String   @map("refund_id") @db.Uuid
+  actorId          String   @map("actor_id") @db.Uuid
+  eventType        String   @map("event_type") @db.VarChar(40)
+  amount           Decimal  @db.Decimal(14, 2)
+  currency         String   @db.VarChar(3)
+  paymentMethod    String?  @map("payment_method") @db.VarChar(80)
+  paymentReference String?  @map("payment_reference") @db.VarChar(120)
+  notes            String?  @db.Text
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  refund Refund   @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  actor  Employee @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([refundId, createdAt])
+  @@map("refund_transaction_events")
+}
+
 model MonthlyReport {
-  id            String              @id @default(uuid()) @db.Uuid
-  periodId      String              @map("period_id") @db.Uuid
-  generatedById String              @map("generated_by") @db.Uuid
-  publishedById String?             @map("published_by") @db.Uuid
-  reportStatus  MonthlyReportStatus @default(DRAFT) @map("report_status")
-  versionNumber Int                 @default(1) @map("version_number")
-  generatedAt   DateTime            @default(now()) @map("generated_at") @db.Timestamptz(6)
-  publishedAt   DateTime?           @map("published_at") @db.Timestamptz(6)
+  id                String              @id @default(uuid()) @db.Uuid
+  periodId          String              @map("period_id") @db.Uuid
+  reportType        ReportType          @default(MONTHLY_EXECUTIVE) @map("report_type")
+  reportingTimezone String              @default("Asia/Dhaka") @map("reporting_timezone") @db.VarChar(64)
+  generatedById     String              @map("generated_by") @db.Uuid
+  publishedById     String?             @map("published_by") @db.Uuid
+  reportStatus      MonthlyReportStatus @default(DRAFT) @map("report_status")
+  versionNumber     Int                 @default(1) @map("version_number")
+  isLatest          Boolean             @default(true) @map("is_latest")
+  notes             String?             @db.Text
+  filtersJson       Json?               @map("filters_json")
+  snapshotPayload   Json?               @map("snapshot_payload")
+  generatedAt       DateTime            @default(now()) @map("generated_at") @db.Timestamptz(6)
+  publishedAt       DateTime?           @map("published_at") @db.Timestamptz(6)
 
   period          ReportingPeriod         @relation(fields: [periodId], references: [id], onDelete: Restrict)
   generatedBy     Employee                @relation("ReportGeneratedBy", fields: [generatedById], references: [id], onDelete: Restrict)
@@ -1509,7 +1604,9 @@ model MonthlyReport {
   employeeReports MonthlyEmployeeReport[]
   metrics         MonthlyReportMetric[]
 
-  @@unique([periodId, versionNumber])
+  @@unique([periodId, reportType, versionNumber])
+  @@index([periodId, reportType, isLatest])
+  @@index([reportStatus, publishedAt(sort: Desc)])
   @@map("monthly_reports")
 }
 

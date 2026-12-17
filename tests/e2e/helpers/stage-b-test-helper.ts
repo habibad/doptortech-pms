@@ -286,10 +286,149 @@ export async function seedE2ESubmittedHandover(params: {
   }
 }
 
+export async function seedE2EPendingCancellation(params: {
+  projectId: string;
+  requestedByUserId: string;
+  firstEmployeeUserId: string;
+  secondEmployeeUserId: string;
+  approvedRefundAmount?: number;
+}): Promise<{ cancellationId: string; cancellationCode: string }> {
+  const client = getDbClient();
+  await client.connect();
+  try {
+    const reqEmpRes = await client.query<{ id: string }>(
+      "SELECT id FROM employees WHERE user_id = $1::uuid LIMIT 1",
+      [params.requestedByUserId],
+    );
+    const emp1Res = await client.query<{ id: string }>(
+      "SELECT id FROM employees WHERE user_id = $1::uuid LIMIT 1",
+      [params.firstEmployeeUserId],
+    );
+    const emp2Res = await client.query<{ id: string }>(
+      "SELECT id FROM employees WHERE user_id = $1::uuid LIMIT 1",
+      [params.secondEmployeeUserId],
+    );
+    const reasonRes = await client.query<{ id: string }>(
+      "SELECT id FROM cancellation_reasons WHERE is_active = true LIMIT 1",
+    );
+    const projRes = await client.query<{ budget: string | null }>(
+      "SELECT budget FROM projects WHERE id = $1::uuid LIMIT 1",
+      [params.projectId],
+    );
+    const reqEmpId = reqEmpRes.rows[0]?.id;
+    const emp1Id = emp1Res.rows[0]?.id;
+    const emp2Id = emp2Res.rows[0]?.id;
+    const reasonId = reasonRes.rows[0]?.id;
+    if (!reqEmpId || !emp1Id || !emp2Id || !reasonId) {
+      throw new Error("Missing employee or cancellation_reason for E2E cancellation fixture.");
+    }
+
+    const cancellationId = randomUUID();
+    const cancellationCode = `CAN-E2E-${cancellationId.slice(0, 6).toUpperCase()}`;
+    const origValue = Number(projRes.rows[0]?.budget ?? 18500);
+    const refundCap = params.approvedRefundAmount ?? 500;
+
+    await client.query(
+      `INSERT INTO project_cancellations (
+        id, cancellation_code, project_id, reason_id, requested_by,
+        cancellation_details, original_project_value, approved_refund_amount,
+        currency, status, requested_at, created_at, updated_at
+      ) VALUES (
+        $1::uuid, $2, $3::uuid, $4::uuid, $5::uuid,
+        'QA validation cancellation fixture with 50/50 split.', $6, $7,
+        'USD', 'PENDING_ADMIN_APPROVAL', NOW(), NOW(), NOW()
+      )`,
+      [cancellationId, cancellationCode, params.projectId, reasonId, reqEmpId, origValue, refundCap],
+    );
+
+    await client.query(
+      `INSERT INTO responsibility_allocations (
+        id, cancellation_id, employee_id, responsibility_share, justification, status, created_at, updated_at
+      ) VALUES
+        ($1::uuid, $2::uuid, $3::uuid, 50.00, 'Primary engineering milestone slippage.', 'PENDING_REVIEW', NOW(), NOW()),
+        ($4::uuid, $2::uuid, $5::uuid, 50.00, 'Sales client expectation mismatch.', 'PENDING_REVIEW', NOW(), NOW())`,
+      [randomUUID(), cancellationId, emp1Id, randomUUID(), emp2Id],
+    );
+
+    return { cancellationId, cancellationCode };
+  } finally {
+    await client.end();
+  }
+}
+
+export async function seedE2EReportingPeriod(periodName: string): Promise<string> {
+  const client = getDbClient();
+  await client.connect();
+  try {
+    const id = randomUUID();
+    await client.query(
+      `INSERT INTO reporting_periods (id, period_name, start_date, end_date, period_type, status, created_at)
+       VALUES ($1::uuid, $2, '2026-01-01', '2027-12-31', 'MONTHLY', 'OPEN', NOW())`,
+      [id, periodName],
+    );
+    return id;
+  } finally {
+    await client.end();
+  }
+}
+
+export async function cleanupE2EKpiArtifacts(opts: {
+  employeeUserIds: string[];
+  periodNamePrefix?: string;
+}): Promise<void> {
+  const client = getDbClient();
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL session_replication_role = 'replica'");
+
+    const empRows = opts.employeeUserIds.length
+      ? await client.query<{ id: string }>(
+          "SELECT id FROM employees WHERE user_id = ANY($1::uuid[])",
+          [opts.employeeUserIds],
+        )
+      : { rows: [] };
+    const empIds = empRows.rows.map((r) => r.id);
+
+    const periodRows = opts.periodNamePrefix
+      ? await client.query<{ id: string }>(
+          "SELECT id FROM reporting_periods WHERE period_name LIKE $1",
+          [`${opts.periodNamePrefix}%`],
+        )
+      : { rows: [] };
+    const periodIds = periodRows.rows.map((r) => r.id);
+
+    if (empIds.length > 0 || periodIds.length > 0) {
+      const kpiRows = await client.query<{ id: string }>(
+        `SELECT id FROM employee_kpi_results
+         WHERE ($1::int > 0 AND employee_id = ANY($2::uuid[]))
+            OR ($3::int > 0 AND period_id = ANY($4::uuid[]))`,
+        [empIds.length, empIds, periodIds.length, periodIds],
+      );
+      const kpiIds = kpiRows.rows.map((r) => r.id);
+      if (kpiIds.length > 0) {
+        await client.query("DELETE FROM employee_kpi_metric_results WHERE kpi_result_id = ANY($1::uuid[])", [kpiIds]);
+        await client.query("DELETE FROM employee_kpi_results WHERE id = ANY($1::uuid[])", [kpiIds]);
+      }
+    }
+    if (periodIds.length > 0) {
+      await client.query("DELETE FROM reporting_periods WHERE id = ANY($1::uuid[])", [periodIds]);
+    }
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
+  } finally {
+    await client.end();
+  }
+}
+
 export async function cleanupE2EFixtureByClientPrefix(companyPrefix: string): Promise<void> {
   const client = getDbClient();
   await client.connect();
   try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL session_replication_role = 'replica'");
     const cRows = await client.query<{ id: string }>(
       "SELECT id FROM clients WHERE company_name LIKE $1",
       [`${companyPrefix}%`],
@@ -362,6 +501,10 @@ export async function cleanupE2EFixtureByClientPrefix(companyPrefix: string): Pr
         "DELETE FROM task_assignments WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ANY($1::uuid[]))",
         [projectIds],
       );
+      await client.query(
+        "DELETE FROM project_update_comments WHERE update_id IN (SELECT id FROM project_updates WHERE project_id = ANY($1::uuid[]))",
+        [projectIds],
+      );
       await client.query("DELETE FROM project_updates WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM tasks WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM milestones WHERE project_id = ANY($1::uuid[])", [projectIds]);
@@ -382,6 +525,29 @@ export async function cleanupE2EFixtureByClientPrefix(companyPrefix: string): Pr
       await client.query("DELETE FROM project_assignments WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_services WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_sales_briefs WHERE project_id = ANY($1::uuid[])", [projectIds]);
+      const canRows = await client.query<{ id: string }>(
+        "SELECT id FROM project_cancellations WHERE project_id = ANY($1::uuid[])",
+        [projectIds],
+      );
+      const canIds = canRows.rows.map((r) => r.id);
+      if (canIds.length > 0) {
+        const refRows = await client.query<{ id: string }>(
+          "SELECT id FROM refunds WHERE cancellation_id = ANY($1::uuid[])",
+          [canIds],
+        );
+        const refIds = refRows.rows.map((r) => r.id);
+        if (refIds.length > 0) {
+          await client.query("DELETE FROM refund_transaction_events WHERE refund_id = ANY($1::uuid[])", [refIds]);
+          await client.query("DELETE FROM refunds WHERE id = ANY($1::uuid[])", [refIds]);
+        }
+        await client.query("DELETE FROM responsibility_allocation_history WHERE cancellation_id = ANY($1::uuid[])", [canIds]);
+        await client.query("DELETE FROM responsibility_allocations WHERE cancellation_id = ANY($1::uuid[])", [canIds]);
+        await client.query("DELETE FROM project_cancellations WHERE id = ANY($1::uuid[])", [canIds]);
+      }
+      await client.query(
+        "DELETE FROM notification_deliveries WHERE notification_id IN (SELECT id FROM notifications WHERE project_id = ANY($1::uuid[]))",
+        [projectIds],
+      );
       await client.query("DELETE FROM notifications WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM projects WHERE id = ANY($1::uuid[])", [projectIds]);
     }
@@ -396,6 +562,7 @@ export async function cleanupE2EFixtureByClientPrefix(companyPrefix: string): Pr
       await client.query("DELETE FROM deals WHERE id = ANY($1::uuid[])", [dealIds]);
     }
     if (queryIds.length > 0) {
+      await client.query("DELETE FROM query_activities WHERE query_id = ANY($1::uuid[])", [queryIds]);
       await client.query("DELETE FROM client_interactions WHERE query_id = ANY($1::uuid[])", [queryIds]);
       await client.query("DELETE FROM proposals WHERE query_id = ANY($1::uuid[])", [queryIds]);
       await client.query("DELETE FROM client_queries WHERE id = ANY($1::uuid[])", [queryIds]);
@@ -403,6 +570,10 @@ export async function cleanupE2EFixtureByClientPrefix(companyPrefix: string): Pr
     await client.query("DELETE FROM client_interactions WHERE client_id = ANY($1::uuid[])", [clientIds]);
     await client.query("DELETE FROM client_contacts WHERE client_id = ANY($1::uuid[])", [clientIds]);
     await client.query("DELETE FROM clients WHERE id = ANY($1::uuid[])", [clientIds]);
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw err;
   } finally {
     await client.end();
   }
