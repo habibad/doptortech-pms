@@ -5,6 +5,8 @@ import { AccessDeniedView } from "@/components/feedback/access-denied-view";
 import { LoadingSpinner } from "@/components/feedback/loading-spinner";
 import { AppShell } from "@/components/layout/app-shell";
 import { AuthSessionProvider } from "@/components/providers/auth-session-provider";
+import { NotificationsProvider } from "@/components/providers/notifications-provider";
+import { RolePreviewProvider } from "@/components/providers/role-preview-provider";
 import { ForbiddenError, UnauthorizedError } from "@/lib/errors";
 import { getPrisma } from "@/lib/prisma";
 import { requireAuthenticatedUser } from "@/server/security";
@@ -32,7 +34,11 @@ async function AuthenticatedWorkspace({ children }: { children: ReactNode }) {
 
   return (
     <AuthSessionProvider user={authContext}>
-      <AppShell>{children}</AppShell>
+      <RolePreviewProvider>
+        <NotificationsProvider>
+          <AppShell>{children}</AppShell>
+        </NotificationsProvider>
+      </RolePreviewProvider>
     </AuthSessionProvider>
   );
 }

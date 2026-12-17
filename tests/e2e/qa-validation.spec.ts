@@ -23,9 +23,11 @@ const QA_FIXTURE_PREFIX = "QA StageB Fixture";
 const QA_TEST_COMPANY = `QA Logistics ${randomUUID().slice(0, 6)}`;
 
 let qaUser: ProvisionedE2EUser;
+let qaAssignerUser: ProvisionedE2EUser;
 let qaDevUser: ProvisionedE2EUser;
 let qaPmUser: ProvisionedE2EUser;
 let qaSmUser: ProvisionedE2EUser;
+let qaSalesMemberUser: ProvisionedE2EUser;
 let qaProjectFixture: StageBE2EFixtureIds;
 let qaHandoverFixture: { handoverId: string; handoverCode: string };
 let qaCancellationFixture: { cancellationId: string; cancellationCode: string };
@@ -34,9 +36,11 @@ test.beforeAll(async () => {
   fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
   await cleanupE2EFixtureByClientPrefix(QA_FIXTURE_PREFIX);
   qaUser = await createE2ETestUser("qa", "ADMIN_CEO");
+  qaAssignerUser = await createE2ETestUser("qa-assigner", "PROJECT_ASSIGNER");
   qaDevUser = await createE2ETestUser("qa-dev", "DEVELOPER");
   qaPmUser = await createE2ETestUser("qa-pm", "PROJECT_MANAGER");
   qaSmUser = await createE2ETestUser("qa-sm", "SALES_MANAGER");
+  qaSalesMemberUser = await createE2ETestUser("qa-sales", "SALES_MEMBER");
 
   await seedE2EConfirmedDeal({
     companyPrefix: `${QA_FIXTURE_PREFIX} Launch`,
@@ -90,9 +94,11 @@ test.afterAll(async () => {
     }
   }
   if (qaUser) await cleanupE2ETestUser(qaUser.userId);
+  if (qaAssignerUser) await cleanupE2ETestUser(qaAssignerUser.userId);
   if (qaDevUser) await cleanupE2ETestUser(qaDevUser.userId);
   if (qaPmUser) await cleanupE2ETestUser(qaPmUser.userId);
   if (qaSmUser) await cleanupE2ETestUser(qaSmUser.userId);
+  if (qaSalesMemberUser) await cleanupE2ETestUser(qaSalesMemberUser.userId);
 });
 
 test.beforeEach(async ({ page }) => {
@@ -110,9 +116,8 @@ async function assertNoHorizontalOverflow(page: Page, label: string) {
   ).toBeLessThanOrEqual(overflow.clientWidth + 1);
 }
 
-async function switchPreviewRole(page: Page, roleLabel: string) {
-  await page.getByRole("button", { name: /Role:/i }).click();
-  await page.getByRole("menuitem", { name: new RegExp(`^${roleLabel}`, "i") }).click();
+async function assertProductionShellClean(page: Page) {
+  await expect(page.getByRole("button", { name: /Role:/i })).toHaveCount(0);
 }
 
 test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow Validation", () => {
@@ -326,12 +331,22 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, "responsive-mobile-drawer.png") });
   });
 
-  test("validates all 6 Role Preview profiles and business role restrictions", async ({ page }) => {
+  test("validates all 6 authenticated canonical role profiles and business role restrictions", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    // 1. Project Assigner: Can launch confirmed deal, CANNOT assign Developers
+    // 1. Admin / CEO (from beforeEach): Full system visibility including Audit Logs & Notifications dropdown
+    await assertProductionShellClean(page);
+    const nav = page.getByRole("navigation", { name: "Main navigation" });
+    await expect(nav.getByRole("link", { name: "Audit Logs", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Notifications" }).click();
+    await expect(page.getByText(/Notifications \(\d+ unread\)/)).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 2. Project Assigner: Can launch confirmed deal, CANNOT assign Developers
+    await signInViaUi(page, qaAssignerUser);
     await page.goto("/projects/launches");
-    await switchPreviewRole(page, "Project Assigner");
     await expect(
       page.getByRole("button", { name: /Confirm & Launch Project/i }),
     ).toBeEnabled();
@@ -339,40 +354,35 @@ test.describe("DoptorTech PMS — Comprehensive Frontend QA & Business Workflow 
     await page.getByRole("tab", { name: /Team/i }).click();
     await expect(page.getByRole("button", { name: "Manage Developers (PM Authority)" })).toBeDisabled();
 
-    // 2. Project Manager: Can manage Developers (Primary/Secondary/Additional), CANNOT launch project
-    await switchPreviewRole(page, "Project Manager");
+    // 3. Project Manager: Can manage Developers (Primary/Secondary/Additional), CANNOT launch project
+    await signInViaUi(page, qaPmUser);
+    await page.goto(`/projects/${qaProjectFixture.projectId}`);
+    await page.getByRole("tab", { name: /Team/i }).click();
     await expect(page.getByRole("button", { name: "Manage Developers (PM Authority)" })).toBeEnabled();
     await page.getByRole("button", { name: "Manage Developers (PM Authority)" }).click();
     await expect(page.getByRole("heading", { name: "Assign Project Team Member" })).toBeVisible();
     await page.getByRole("button", { name: "Cancel" }).click();
 
-    // 3. Sales Manager: Can assign Sales Member & inspect Sales Brief tab
-    await switchPreviewRole(page, "Sales Manager");
+    // 4. Sales Manager: Can assign Sales Member & inspect Sales Brief tab
+    await signInViaUi(page, qaSmUser);
+    await page.goto(`/projects/${qaProjectFixture.projectId}`);
+    await page.getByRole("tab", { name: /Team/i }).click();
     await expect(page.getByRole("button", { name: "Assign Sales Member" })).toBeVisible();
     await page.getByRole("tab", { name: /Sales Brief/i }).click();
     await expect(page.getByText("Initial Client Sales Brief", { exact: true })).toBeVisible();
 
-    const nav = page.getByRole("navigation", { name: "Main navigation" });
-
-    // 4. Sales Member: Can view all projects, cannot access System Audit Logs in sidebar
-    await switchPreviewRole(page, "Sales Member");
+    // 5. Sales Member: Can view all projects, cannot access System Audit Logs in sidebar
+    await signInViaUi(page, qaSalesMemberUser);
     await expect(nav.getByRole("link", { name: "All Projects", exact: true })).toBeVisible();
     await expect(nav.getByRole("link", { name: "Shift Handovers", exact: true })).toBeVisible();
     await expect(nav.getByRole("link", { name: "Audit Logs", exact: true })).toHaveCount(0);
 
-    // 5. Developer: Can submit deliverables, CANNOT assign Developers
-    await switchPreviewRole(page, "Developer");
+    // 6. Developer: Can submit deliverables, CANNOT assign Developers
+    await signInViaUi(page, qaDevUser);
+    await page.goto(`/projects/${qaProjectFixture.projectId}`);
     await page.getByRole("tab", { name: /Team/i }).click();
     await expect(page.getByRole("button", { name: "Manage Developers (PM Authority)" })).toBeDisabled();
     await page.goto("/deliverables");
     await expect(page.getByRole("button", { name: "Submit Deliverable" })).toBeEnabled();
-
-    // 6. Admin / CEO: Full system visibility including Audit Logs & Notifications dropdown
-    await switchPreviewRole(page, "Admin / CEO");
-    await expect(nav.getByRole("link", { name: "Audit Logs", exact: true })).toBeVisible();
-
-    await page.getByRole("button", { name: "Notifications" }).click();
-    await expect(page.getByText(/Notifications \(\d+ unread\)/)).toBeVisible();
-    await page.keyboard.press("Escape");
   });
 });

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import {
   cleanupE2ETestUser,
   createE2ETestUser,
@@ -13,11 +13,6 @@ import {
 } from "./helpers/stage-b-test-helper";
 
 const RBAC_PREFIX = "RBAC StageB";
-
-async function switchPreviewRole(page: Page, roleLabel: string) {
-  await page.getByRole("button", { name: /Role:/i }).click();
-  await page.getByRole("menuitem", { name: new RegExp(`^${roleLabel}`, "i") }).click();
-}
 
 test.describe("Stage B RBAC Frontend & Server Boundary Enforcement", () => {
   test.describe.configure({ mode: "serial" });
@@ -76,8 +71,14 @@ test.describe("Stage B RBAC Frontend & Server Boundary Enforcement", () => {
     await expect(nav.getByRole("link", { name: "Audit Logs", exact: true })).toHaveCount(0);
     await expect(nav.getByRole("link", { name: "User Management", exact: true })).toHaveCount(0);
 
-    // Attempt to elevate UI via Role Preview Switcher to "Admin / CEO"
-    await switchPreviewRole(page, "Admin / CEO");
+    // Production shell hides Role Preview Switcher and Demo badge
+    await expect(page.getByRole("button", { name: /Role:/i })).toHaveCount(0);
+
+    // Manipulating localStorage Role Preview key MUST NOT elevate UI nav or permissions
+    await page.evaluate(() => {
+      window.localStorage.setItem("doptortech_pms_preview_role", "ADMIN_CEO");
+    });
+    await page.reload();
 
     // Unauthorized nav items MUST remain hidden (Role Preview cannot elevate permissions)
     await expect(nav.getByRole("link", { name: "Audit Logs", exact: true })).toHaveCount(0);
@@ -91,8 +92,7 @@ test.describe("Stage B RBAC Frontend & Server Boundary Enforcement", () => {
       await expect(page.getByRole("main").getByText(/Access Denied \(403\)/i)).toBeVisible();
     }
 
-    // Permitted deliverable submission UI remains enabled when viewing as DEVELOPER
-    await switchPreviewRole(page, "Developer");
+    // Permitted deliverable submission UI remains enabled for DEVELOPER
     await page.goto("/deliverables");
     await expect(page.getByRole("button", { name: "Submit Deliverable" })).toBeEnabled();
   });
@@ -108,8 +108,10 @@ test.describe("Stage B RBAC Frontend & Server Boundary Enforcement", () => {
       page.getByRole("button", { name: /Confirm & Launch Project/i }),
     ).toBeEnabled();
 
-    // Even when previewing "Project Manager", PROJECT_ASSIGNER lacks `projects:assign_developers`
-    await switchPreviewRole(page, "Project Manager");
+    // Even with localStorage tampered toward "PROJECT_MANAGER", PROJECT_ASSIGNER lacks `projects:assign_developers`
+    await page.evaluate(() => {
+      window.localStorage.setItem("doptortech_pms_preview_role", "PROJECT_MANAGER");
+    });
     await page.goto(`/projects/${projectFixture.projectId}`);
     await page.getByRole("tab", { name: /Team/i }).click();
     await expect(

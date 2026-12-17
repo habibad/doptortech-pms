@@ -75,3 +75,106 @@ export interface UpdateEmployeeStatusResultDto {
   newIsActive: boolean;
   revokedSessionsCount: number;
 }
+
+export interface MemberDirectoryItemDto {
+  employeeId: string;
+  name: string;
+  email: string;
+  designation: string;
+  employmentType: EmploymentType;
+  bio: string | null;
+  joinedAt: string;
+  isActive: boolean;
+  department: {
+    id: string;
+    name: string;
+  };
+  roles: Array<{
+    code: RoleCode;
+    name: string;
+  }>;
+  activeProjectCount: number;
+  activeTaskCount: number;
+}
+
+export interface MemberProfileAssignmentDto {
+  id: string;
+  projectId: string;
+  projectCode: string;
+  projectTitle: string;
+  projectStatus: string;
+  assignmentRole: string;
+  assignedAt: string;
+  endedAt: string | null;
+}
+
+export interface MemberProfileTaskDto {
+  id: string;
+  taskCode: string;
+  title: string;
+  statusCode: string;
+  statusName: string;
+  deadline: string;
+  projectId: string;
+  projectCode: string;
+  projectTitle: string;
+}
+
+export interface MemberProfileDetailDto extends MemberDirectoryItemDto {
+  assignments: MemberProfileAssignmentDto[];
+  activeTasks: MemberProfileTaskDto[];
+}
+
+export interface DepartmentSummaryDto {
+  id: string;
+  name: string;
+  activeMemberCount: number;
+}
+
+export interface TeamMemberSummaryDto {
+  employeeId: string;
+  name: string;
+  email: string;
+  designation: string;
+  departmentName: string;
+  joinedAt: string;
+  roles: Array<{ code: RoleCode; name: string }>;
+  activeProjectCount: number;
+  activeTaskCount: number;
+}
+
+export interface TeamSummaryDto {
+  id: string;
+  name: string;
+  departmentId: string;
+  departmentName: string;
+  serviceFocus: string;
+  description: string | null;
+  isActive: boolean;
+  memberCount: number;
+  activeTaskCount: number;
+  members: TeamMemberSummaryDto[];
+}
+
+export interface TeamsDirectoryDto {
+  teams: TeamSummaryDto[];
+  departments: DepartmentSummaryDto[];
+}
+
+export interface SystemAdministrationOverviewDto {
+  roles: Array<CanonicalRoleOptionDto & { assignedUserCount: number }>;
+  permissions: Array<{
+    id: string;
+    code: string;
+    module: string;
+    action: string;
+  }>;
+  summary: {
+    activeEmployeeCount: number;
+    departmentCount: number;
+    teamCount: number;
+    reportingTimezone: string;
+    defaultCurrency: string;
+    smtpConfigured: boolean;
+  };
+}

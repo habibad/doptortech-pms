@@ -1,9 +1,14 @@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import type { AgencyMember } from "@/data";
 import { cn } from "@/lib/utils";
 
+export interface AvatarMemberLike {
+  name?: string;
+  initials?: string;
+  avatarColor?: string;
+}
+
 interface UserAvatarProps {
-  member?: AgencyMember;
+  member?: AvatarMemberLike;
   name?: string;
   size?: "xs" | "sm" | "md" | "lg";
   className?: string;
@@ -17,11 +22,13 @@ const SIZE_CLASSES = {
 };
 
 export function UserAvatar({ member, name, size = "md", className }: UserAvatarProps) {
+  const displayName = name ?? member?.name;
   const initials =
     member?.initials ??
-    (name
-      ? name
+    (displayName
+      ? displayName
           .split(" ")
+          .filter(Boolean)
           .map((p) => p[0])
           .join("")
           .slice(0, 2)

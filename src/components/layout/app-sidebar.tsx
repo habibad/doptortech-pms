@@ -20,7 +20,6 @@ import {
 } from "lucide-react";
 import { useAuthorization } from "@/components/providers/auth-session-provider";
 import { useRolePreview } from "@/components/providers/role-preview-provider";
-import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ROLE_PREVIEW_CONFIG, SIDEBAR_NAVIGATION, type NavGroup } from "@/config/navigation";
 import { cn } from "@/lib/utils";
@@ -45,7 +44,7 @@ interface AppSidebarProps {
 
 export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
   const pathname = usePathname();
-  const { role, isPreviewActive, capabilities } = useRolePreview();
+  const { role, isPreviewActive, canPreviewRoles, capabilities } = useRolePreview();
   const { user, hasPermission, hasAnyPermission } = useAuthorization();
 
   const visibleGroups = SIDEBAR_NAVIGATION.map((group) => ({
@@ -58,7 +57,7 @@ export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
         return false;
       }
       if (!item.roles) return true;
-      if (!isPreviewActive && user) {
+      if ((!canPreviewRoles || !isPreviewActive) && user) {
         return user.roles.some((r) => item.roles!.includes(r));
       }
       return item.roles.includes(role);
@@ -94,18 +93,13 @@ export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
             <Layers3Icon className="size-4" />
           </div>
-          {!collapsed ? (
-            <div className="flex flex-col leading-none">
-              <span className="truncate text-sm font-semibold tracking-tight">DoptorTech</span>
-              <span className="text-[11px] font-medium text-muted-foreground">Agency PMS</span>
-            </div>
-          ) : null}
-        </Link>
         {!collapsed ? (
-          <Badge variant="outline" className="hidden text-[10px] font-medium sm:inline-flex">
-            Demo
-          </Badge>
+          <div className="flex flex-col leading-none">
+            <span className="truncate text-sm font-semibold tracking-tight">DoptorTech</span>
+            <span className="text-[11px] font-medium text-muted-foreground">Agency PMS</span>
+          </div>
         ) : null}
+        </Link>
       </div>
 
       {/* Navigation groups */}
@@ -208,12 +202,20 @@ export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
       {!collapsed ? (
         <div className="border-t bg-muted/30 px-3.5 py-2.5 text-xs">
           <div className="font-medium text-foreground">
-            {isPreviewActive
+            {canPreviewRoles && isPreviewActive
               ? `Preview: ${capabilities.label}`
-              : `Role: ${(ROLE_PREVIEW_CONFIG[user?.roles[0] ?? role] ?? capabilities).label}`}
+              : `Role: ${
+                  user?.roles.length
+                    ? user.roles
+                        .map((r) => ROLE_PREVIEW_CONFIG[r]?.label ?? r)
+                        .join(" · ")
+                    : capabilities.label
+                }`}
           </div>
           <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
-            UI visibility preview only
+            {canPreviewRoles && isPreviewActive
+              ? "Development UI preview"
+              : user?.designation ?? "Authenticated workspace"}
           </div>
         </div>
       ) : null}

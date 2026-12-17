@@ -15,7 +15,7 @@ import { PERMISSION_CODES } from "@/modules/auth";
  */
 export function useEffectiveCapabilities(): RoleCapability {
   const { user, hasPermission, hasAllPermissions } = useAuthorization();
-  const { capabilities, isPreviewActive } = useRolePreview();
+  const { capabilities, isPreviewActive, canPreviewRoles } = useRolePreview();
 
   return useMemo<RoleCapability>(() => {
     const dbCapabilities = {
@@ -34,7 +34,7 @@ export function useEffectiveCapabilities(): RoleCapability {
       canManageSystem: hasPermission(PERMISSION_CODES.SYSTEM_MANAGE),
     };
 
-    if (!isPreviewActive && user) {
+    if ((!canPreviewRoles || !isPreviewActive) && user) {
       const primaryRole = user.roles[0] ?? "DEVELOPER";
       const baseProfile = ROLE_PREVIEW_CONFIG[primaryRole] ?? capabilities;
       return {
@@ -60,5 +60,5 @@ export function useEffectiveCapabilities(): RoleCapability {
         dbCapabilities.canApproveCancellation && capabilities.canApproveCancellation,
       canManageSystem: dbCapabilities.canManageSystem && capabilities.canManageSystem,
     };
-  }, [user, capabilities, isPreviewActive, hasPermission, hasAllPermissions]);
+  }, [user, capabilities, isPreviewActive, canPreviewRoles, hasPermission, hasAllPermissions]);
 }

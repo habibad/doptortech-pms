@@ -1,8 +1,9 @@
 import { Badge } from "@/components/ui/badge";
-import type { PriorityLevel } from "@/data";
 import { cn } from "@/lib/utils";
 
-const PRIORITY_STYLES: Record<PriorityLevel, string> = {
+export type PriorityBadgeLevel = "Low" | "Medium" | "High" | "Urgent";
+
+const PRIORITY_STYLES: Record<PriorityBadgeLevel, string> = {
   Low: "border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300",
   Medium: "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-300",
   High: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
@@ -10,7 +11,7 @@ const PRIORITY_STYLES: Record<PriorityLevel, string> = {
 };
 
 interface PriorityBadgeProps {
-  priority: PriorityLevel;
+  priority: PriorityBadgeLevel;
   className?: string;
 }
 

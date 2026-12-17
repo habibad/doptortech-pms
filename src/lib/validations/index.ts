@@ -7,5 +7,6 @@ export {
   paginationSchema,
   parseOrThrow,
   parseWithSchema,
+  uuidSchema,
   type ValidationResult,
 } from "./common";

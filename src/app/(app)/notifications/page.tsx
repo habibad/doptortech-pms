@@ -14,7 +14,7 @@ import {
 import { toast } from "sonner";
 import { PageContainer } from "@/components/layout/page-container";
 import { useAuthorization } from "@/components/providers/auth-session-provider";
-import { useRolePreview } from "@/components/providers/role-preview-provider";
+import { useNotifications } from "@/components/providers/notifications-provider";
 import { EmptyState } from "@/components/shared/empty-state";
 import { FilterToolbar } from "@/components/shared/filter-toolbar";
 import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
@@ -56,7 +56,7 @@ const PAGE_SIZE = 15;
 export default function NotificationsPage() {
   const { hasPermission } = useAuthorization();
   const canManageSystem = hasPermission(PERMISSION_CODES.SYSTEM_MANAGE);
-  const { refreshNotifications } = useRolePreview();
+  const { refreshNotifications } = useNotifications();
 
   const [activeTab, setActiveTab] = useState("feed");
   const [items, setItems] = useState<NotificationItemDto[]>([]);

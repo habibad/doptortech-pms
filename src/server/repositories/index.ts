@@ -28,11 +28,17 @@ export {
 export {
   buildEmployeeDirectorySelect,
   countActiveAdminUsers,
+  findDepartmentsWithActiveCounts,
   findEmployeeDetailById,
   findEmployeeDetailByUserId,
   findPaginatedEmployees,
+  findSafeMemberDirectory,
+  findSafeMemberProfileById,
+  findTeamDetailById,
+  findTeamsWithMembers,
   type EmployeeDirectoryRecord,
   type EmployeeQueryFilters,
+  type SafeMemberDirectoryRecord,
 } from "./employee.repository";
 export {
   findActiveDepartmentById,

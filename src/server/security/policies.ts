@@ -1911,3 +1911,90 @@ export async function assertCanManageReports(
     "Only authorized Admin / CEO report publishers may generate, version, or publish official reports.",
   );
 }
+
+export const TEAM_AND_MEMBER_DIRECTORY_PERMISSIONS = [
+  PERMISSION_CODES.SYSTEM_MANAGE,
+  PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+  PERMISSION_CODES.PROJECTS_ASSIGN_DEVELOPERS,
+  PERMISSION_CODES.PROJECTS_ASSIGN_SALES_MEMBER,
+] as const;
+
+/**
+ * Enforces agency member directory listing access (`system:manage`, `projects:assign_managers`,
+ * `projects:assign_developers`, or `projects:assign_sales_member`).
+ * Developers and Sales Members cannot browse the full employee directory.
+ */
+export async function assertCanReadMemberDirectory(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (hasAnyPermission(actor, TEAM_AND_MEMBER_DIRECTORY_PERMISSIONS)) {
+    return;
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "EMPLOYEE",
+    entityId: "00000000-0000-0000-0000-000000000000",
+    ipAddress: audit?.ipAddress,
+    operation: "member_directory_read_forbidden",
+    required: [...TEAM_AND_MEMBER_DIRECTORY_PERMISSIONS],
+  });
+  throw new ForbiddenError(
+    "You do not have permission to view the agency member directory.",
+  );
+}
+
+/**
+ * Enforces member profile detail access:
+ * - Directory-authorized managers/admins may inspect active employee profiles.
+ * - Any active employee (including Developers and Sales Members) may read strictly their OWN profile.
+ */
+export async function assertCanReadMemberProfile(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  targetEmployeeId: string,
+  audit?: PolicyAuditContext,
+): Promise<{ isSelf: boolean; hasDirectoryAccess: boolean }> {
+  const hasDirectoryAccess = hasAnyPermission(actor, TEAM_AND_MEMBER_DIRECTORY_PERMISSIONS);
+  const isSelf = Boolean(actor.employeeId && actor.employeeId === targetEmployeeId);
+
+  if (hasDirectoryAccess || isSelf) {
+    return { isSelf, hasDirectoryAccess };
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "EMPLOYEE",
+    entityId: targetEmployeeId,
+    ipAddress: audit?.ipAddress,
+    operation: "member_profile_idor_blocked",
+    required: [...TEAM_AND_MEMBER_DIRECTORY_PERMISSIONS],
+  });
+  throw new ForbiddenError("You can only view your own member profile.");
+}
+
+/**
+ * Enforces read-only access to organizational teams and department summaries.
+ */
+export async function assertCanReadTeamsDirectory(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  entityId = "00000000-0000-0000-0000-000000000000",
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (hasAnyPermission(actor, TEAM_AND_MEMBER_DIRECTORY_PERMISSIONS)) {
+    return;
+  }
+
+  await recordAuthorizationDenied(db, {
+    actorId: actor.userId,
+    entityType: "TEAM",
+    entityId,
+    ipAddress: audit?.ipAddress,
+    operation: "team_directory_read_forbidden",
+    required: [...TEAM_AND_MEMBER_DIRECTORY_PERMISSIONS],
+  });
+  throw new ForbiddenError("You do not have permission to view organizational teams.");
+}

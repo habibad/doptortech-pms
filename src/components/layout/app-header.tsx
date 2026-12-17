@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import {
   BellIcon,
   CheckCheckIcon,
@@ -20,7 +20,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { Breadcrumbs } from "@/components/layout/breadcrumb";
-import { useAuthSession } from "@/components/providers/auth-session-provider";
+import { useAuthorization } from "@/components/providers/auth-session-provider";
+import { useNotifications } from "@/components/providers/notifications-provider";
 import { useRolePreview } from "@/components/providers/role-preview-provider";
 import { UserAvatar } from "@/components/shared/user-avatar";
 import { Badge } from "@/components/ui/badge";
@@ -45,8 +46,9 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ROLE_PREVIEW_CONFIG } from "@/config/navigation";
-import type { PreviewRole } from "@/data";
+import type { RoleCode } from "@/generated/prisma/enums";
 import { formatDateTime } from "@/lib/utils";
+import { PERMISSION_CODES } from "@/modules/auth";
 
 interface AppHeaderProps {
   sidebarCollapsed: boolean;
@@ -61,124 +63,24 @@ export function AppHeader({
 }: AppHeaderProps) {
   const router = useRouter();
   const { theme, setTheme } = useTheme();
-  const authUser = useAuthSession();
+  const { user: authUser, hasPermission } = useAuthorization();
   const {
     role,
     isPreviewActive,
+    canPreviewRoles,
     setRole,
     resetRole,
     capabilities,
-    currentMember,
+  } = useRolePreview();
+  const {
     notifications,
     unreadCount,
-    applyNotificationsPayload,
     markNotificationRead,
     markAllNotificationsRead,
-  } = useRolePreview();
-  const activePreviewRole = isPreviewActive ? role : (authUser?.roles[0] ?? role);
+  } = useNotifications();
+  const activePreviewRole =
+    canPreviewRoles && isPreviewActive ? role : (authUser?.roles[0] ?? role);
   const activeRoleCapabilities = ROLE_PREVIEW_CONFIG[activePreviewRole] ?? capabilities;
-
-  const authUserId = authUser?.userId ?? null;
-  const latestNotificationIdRef = useRef<string | null>(null);
-  const unreadCountRef = useRef(0);
-  const initialLoadedRef = useRef(false);
-  const summaryInFlightRef = useRef(false);
-  const lastSummaryCheckRef = useRef(0);
-
-  useEffect(() => {
-    unreadCountRef.current = unreadCount;
-  }, [unreadCount]);
-
-  useEffect(() => {
-    if (!authUserId) return;
-    let cancelled = false;
-
-    async function fetchFeed(announceNew: boolean) {
-      try {
-        const res = await fetch("/api/notifications?pageSize=25", { cache: "no-store" });
-        if (!res.ok || cancelled) return;
-        const json = (await res.json()) as {
-          data?: { items?: Parameters<typeof applyNotificationsPayload>[0]; unreadCount?: number };
-        };
-        if (cancelled || !json.data?.items) return;
-
-        const incomingItems = json.data.items;
-        const newest = incomingItems[0] ?? null;
-        const prevLatestId = latestNotificationIdRef.current;
-
-        applyNotificationsPayload(incomingItems, json.data.unreadCount);
-        latestNotificationIdRef.current = newest?.id ?? null;
-
-        if (announceNew && initialLoadedRef.current && newest && !newest.isRead && newest.id !== prevLatestId) {
-          toast.info(newest.title, {
-            description: newest.message,
-          });
-        }
-        initialLoadedRef.current = true;
-      } catch {
-        // Ignore transient network errors
-      }
-    }
-
-    async function checkSummaryAndSync(force = false) {
-      if (typeof document !== "undefined" && document.visibilityState !== "visible") {
-        return;
-      }
-      const now = Date.now();
-      if (!force && (summaryInFlightRef.current || now - lastSummaryCheckRef.current < 10_000)) {
-        return;
-      }
-      summaryInFlightRef.current = true;
-      lastSummaryCheckRef.current = now;
-      try {
-        const res = await fetch("/api/notifications/summary", { cache: "no-store" });
-        if (!res.ok || cancelled) return;
-        const json = (await res.json()) as {
-          data?: { unreadCount: number; latestNotificationId: string | null };
-        };
-        if (cancelled || !json.data) return;
-
-        const changed =
-          json.data.unreadCount !== unreadCountRef.current ||
-          json.data.latestNotificationId !== latestNotificationIdRef.current;
-        if (changed) {
-          await fetchFeed(true);
-        }
-      } catch {
-        // Ignore transient errors
-      } finally {
-        summaryInFlightRef.current = false;
-      }
-    }
-
-    void fetchFeed(false);
-
-    const intervalId = window.setInterval(() => {
-      void checkSummaryAndSync(false);
-    }, 30_000);
-
-    const onFocusOrVisible = () => {
-      if (document.visibilityState === "visible") {
-        void checkSummaryAndSync(false);
-      }
-    };
-    const onNotificationsChanged = () => {
-      lastSummaryCheckRef.current = Date.now();
-      void fetchFeed(false);
-    };
-
-    window.addEventListener("focus", onFocusOrVisible);
-    document.addEventListener("visibilitychange", onFocusOrVisible);
-    window.addEventListener("doptortech:notifications-changed", onNotificationsChanged);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(intervalId);
-      window.removeEventListener("focus", onFocusOrVisible);
-      document.removeEventListener("visibilitychange", onFocusOrVisible);
-      window.removeEventListener("doptortech:notifications-changed", onNotificationsChanged);
-    };
-  }, [authUserId, applyNotificationsPayload]);
   const [quickSearch, setQuickSearch] = useState("");
   const [signingOut, setSigningOut] = useState(false);
   const [changePasswordOpen, setChangePasswordOpen] = useState(false);
@@ -188,10 +90,13 @@ export function AppHeader({
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [changingPassword, setChangingPassword] = useState(false);
 
-  const displayName = authUser?.name ?? currentMember.name;
-  const displayEmail = authUser?.email ?? currentMember.email;
+  const displayName = authUser?.name ?? "Authenticated User";
+  const displayEmail = authUser?.email ?? "";
   const displaySubtitle =
-    authUser?.designation ?? authUser?.roles[0] ?? currentMember.designation;
+    authUser?.designation ??
+    (authUser?.roles[0] ? (ROLE_PREVIEW_CONFIG[authUser.roles[0]]?.label ?? authUser.roles[0]) : "");
+  const canManageSystem = hasPermission(PERMISSION_CODES.SYSTEM_MANAGE);
+  const employeeId = authUser?.employeeId ?? null;
 
   const handleSignOut = async () => {
     if (signingOut) return;
@@ -206,7 +111,7 @@ export function AppHeader({
       }
       toast.success("Signed out.");
       resetRole();
-      window.location.assign("/login");
+      router.replace("/login");
     } catch {
       toast.error("Unable to sign out right now.");
     } finally {
@@ -247,7 +152,7 @@ export function AppHeader({
       setNewPassword("");
       setConfirmPassword("");
       toast.success("Password updated. Please sign in again.");
-      window.location.assign("/login");
+      router.replace("/login");
     } catch {
       setPasswordError("Unable to change password right now.");
     } finally {
@@ -307,52 +212,54 @@ export function AppHeader({
           />
         </form>
 
-        {/* Frontend-only Role Preview Switcher */}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button variant="outline" size="sm" className="gap-1.5 text-xs">
-                <EyeIcon className="size-3.5 text-primary" />
-                <span className="hidden sm:inline">Role:</span>
-                <span className="font-semibold">{activeRoleCapabilities.shortLabel}</span>
-              </Button>
-            }
-          />
-          <DropdownMenuContent align="end" className="w-72">
-            <DropdownMenuGroup>
-              <DropdownMenuLabel className="space-y-0.5">
-                <div className="text-xs font-semibold">Role Preview Switcher</div>
-                <div className="text-[11px] font-normal text-muted-foreground">
-                  Visual preview only — server permissions strictly enforce actual access.
-                </div>
-              </DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {(Object.keys(ROLE_PREVIEW_CONFIG) as PreviewRole[]).map((key) => {
-                const cfg = ROLE_PREVIEW_CONFIG[key];
-                const isSelected = key === activePreviewRole;
-                return (
-                  <DropdownMenuItem
-                    key={key}
-                    onClick={() => setRole(key)}
-                    className="flex flex-col items-start gap-0.5 py-2"
-                  >
-                    <div className="flex w-full items-center justify-between">
-                      <span className="text-xs font-medium">{cfg.label}</span>
-                      {isSelected ? (
-                        <Badge variant="default" className="h-4 px-1.5 text-[10px]">
-                          Active
-                        </Badge>
-                      ) : null}
-                    </div>
-                    <span className="line-clamp-2 text-[11px] text-muted-foreground">
-                      {cfg.summary}
-                    </span>
-                  </DropdownMenuItem>
-                );
-              })}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {/* Development-only Role Preview Switcher (strictly hidden in production) */}
+        {canPreviewRoles ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={
+                <Button variant="outline" size="sm" className="gap-1.5 text-xs">
+                  <EyeIcon className="size-3.5 text-primary" />
+                  <span className="hidden sm:inline">Role:</span>
+                  <span className="font-semibold">{activeRoleCapabilities.shortLabel}</span>
+                </Button>
+              }
+            />
+            <DropdownMenuContent align="end" className="w-72">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="space-y-0.5">
+                  <div className="text-xs font-semibold">Role Preview Switcher (Dev Only)</div>
+                  <div className="text-[11px] font-normal text-muted-foreground">
+                    Visual preview only — server permissions strictly enforce actual access.
+                  </div>
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                {(Object.keys(ROLE_PREVIEW_CONFIG) as RoleCode[]).map((key) => {
+                  const cfg = ROLE_PREVIEW_CONFIG[key];
+                  const isSelected = key === activePreviewRole;
+                  return (
+                    <DropdownMenuItem
+                      key={key}
+                      onClick={() => setRole(key)}
+                      className="flex flex-col items-start gap-0.5 py-2"
+                    >
+                      <div className="flex w-full items-center justify-between">
+                        <span className="text-xs font-medium">{cfg.label}</span>
+                        {isSelected ? (
+                          <Badge variant="default" className="h-4 px-1.5 text-[10px]">
+                            Active
+                          </Badge>
+                        ) : null}
+                      </div>
+                      <span className="line-clamp-2 text-[11px] text-muted-foreground">
+                        {cfg.summary}
+                      </span>
+                    </DropdownMenuItem>
+                  );
+                })}
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
 
         {/* Notifications Dropdown */}
         <DropdownMenu>
@@ -472,19 +379,35 @@ export function AppHeader({
                 </div>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />
-              <DropdownMenuItem render={<Link href={`/members/${currentMember.id}`} />}>
-                My Member Profile
-              </DropdownMenuItem>
-              <DropdownMenuItem render={<Link href="/projects/my-projects" />}>
+              {employeeId ? (
+                <DropdownMenuItem render={<Link href={`/members/${employeeId}`} prefetch={false} />}>
+                  My Member Profile
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem disabled>
+                  My Member Profile (No employee linked)
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem render={<Link href="/projects/my-projects" prefetch={false} />}>
                 My Assigned Projects
               </DropdownMenuItem>
-              <DropdownMenuItem render={<Link href={`/performance/${currentMember.id}`} />}>
-                My Performance & KPI
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem render={<Link href="/settings" />}>
-                Workspace Settings
-              </DropdownMenuItem>
+              {employeeId ? (
+                <DropdownMenuItem render={<Link href={`/performance/${employeeId}`} prefetch={false} />}>
+                  My Performance & KPI
+                </DropdownMenuItem>
+              ) : (
+                <DropdownMenuItem disabled>
+                  My Performance & KPI (No employee linked)
+                </DropdownMenuItem>
+              )}
+              {canManageSystem ? (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem render={<Link href="/settings" prefetch={false} />}>
+                    Workspace Settings
+                  </DropdownMenuItem>
+                </>
+              ) : null}
               {authUser ? (
                 <>
                   <DropdownMenuSeparator />

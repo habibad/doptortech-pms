@@ -1,52 +1,60 @@
-"use client";
-
 import Link from "next/link";
-import { useState } from "react";
-import { toast } from "sonner";
+import { redirect } from "next/navigation";
+import { connection } from "next/server";
+import { Suspense } from "react";
+import {
+  BellIcon,
+  FileSearchIcon,
+  KeyRoundIcon,
+  ShieldCheckIcon,
+  UsersIcon,
+} from "lucide-react";
+import { AccessDeniedView } from "@/components/feedback/access-denied-view";
 import { PageContainer } from "@/components/layout/page-container";
+import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { PageHeader } from "@/components/shared/page-header";
-import { StatusBadge } from "@/components/shared/status-badge";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
-import { Switch } from "@/components/ui/switch";
+import { ForbiddenError, UnauthorizedError } from "@/lib/errors";
+import { getPrisma } from "@/lib/prisma";
+import { getSystemAdministrationOverview } from "@/modules/users/services/settings-admin.service";
+import { authorizePermission, PERMISSION_CODES } from "@/server/security";
+import { createServiceContext } from "@/server/services/base-service";
 
-const PROJECT_STATUS_CONFIG = [
-  "Draft",
-  "Launched",
-  "Assigned",
-  "In Progress",
-  "On Hold",
-  "Internal Review",
-  "Client Review",
-  "Revision Required",
-  "Delivered",
-  "Cancelled",
-];
+async function SettingsOverviewContent() {
+  await connection();
 
-const TASK_STATUS_CONFIG = [
-  { name: "To Do", progress: "0%" },
-  { name: "In Progress", progress: "50%" },
-  { name: "Submitted / Under Review", progress: "85%" },
-  { name: "Revision Required", progress: "65%" },
-  { name: "Approved / Completed", progress: "100%" },
-  { name: "Blocked", progress: "40%" },
-];
+  const prisma = getPrisma();
+  let actor;
+  try {
+    actor = await authorizePermission(PERMISSION_CODES.SYSTEM_MANAGE, {
+      db: prisma,
+      entityType: "SYSTEM",
+      operation: "view_system_settings_hub",
+    });
+  } catch (error) {
+    if (error instanceof UnauthorizedError) {
+      redirect("/login");
+    }
+    if (error instanceof ForbiddenError) {
+      return <AccessDeniedView />;
+    }
+    throw error;
+  }
 
-export default function SettingsPage() {
-  const [agencyName, setAgencyName] = useState("DoptorTech Agency");
-  const [defaultCurrency, setDefaultCurrency] = useState("USD");
-  const [handoverAlerts, setHandoverAlerts] = useState(true);
-  const [deadlineAlerts, setDeadlineAlerts] = useState(true);
+  const overview = await getSystemAdministrationOverview(
+    prisma,
+    createServiceContext(actor),
+  );
 
   return (
     <PageContainer>
       <PageHeader
-        title="System Settings"
-        description="General workspace configuration, workflow status definitions, and notification preferences (visual prototype)."
+        title="System Administration"
+        description="Read-only database governance summary and links to PostgreSQL-backed administration modules. Global workspace configuration is managed via environment configuration and database seeds."
         actions={
-          <>
+          <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" render={<Link href="/settings/users" />}>
               Users
             </Button>
@@ -56,86 +64,129 @@ export default function SettingsPage() {
             <Button variant="outline" size="sm" render={<Link href="/settings/permissions" />}>
               Permissions
             </Button>
-          </>
+          </div>
         }
       />
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base">General Settings</CardTitle>
-            <CardDescription>Agency identity and default commercial currency</CardDescription>
+          <CardHeader className="pb-2">
+            <CardDescription className="text-xs">Active Employees</CardDescription>
+            <CardTitle className="text-2xl tabular-nums">
+              {overview.summary.activeEmployeeCount}
+            </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <Field>
-              <FieldLabel>Workspace Name</FieldLabel>
-              <Input value={agencyName} onChange={(e) => setAgencyName(e.target.value)} />
-            </Field>
-            <Field>
-              <FieldLabel>Default Reporting Currency</FieldLabel>
-              <Input value={defaultCurrency} onChange={(e) => setDefaultCurrency(e.target.value)} />
-            </Field>
-            <Button
-              size="sm"
-              onClick={() => toast.success("Settings updated in temporary demo state.")}
-            >
-              Save General Settings
-            </Button>
+          <CardContent className="text-xs text-muted-foreground">
+            {overview.summary.departmentCount} departments · {overview.summary.teamCount} active
+            teams
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Notification Preferences</CardTitle>
-            <CardDescription>Toggle operational alert categories</CardDescription>
+          <CardHeader className="pb-2">
+            <CardDescription className="text-xs">Database RBAC Matrix</CardDescription>
+            <CardTitle className="text-2xl tabular-nums">
+              {overview.roles.length} Roles · {overview.permissions.length} Permissions
+            </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-4 text-sm">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="font-medium">Shift Handover Acknowledgements</div>
-                <div className="text-xs text-muted-foreground">
-                  Notify incoming Sales Member on new handover
-                </div>
-              </div>
-              <Switch checked={handoverAlerts} onCheckedChange={setHandoverAlerts} />
-            </div>
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="font-medium">Task Deadline Escalations</div>
-                <div className="text-xs text-muted-foreground">
-                  Notify PM when tasks cross scheduled deadlines
-                </div>
-              </div>
-              <Switch checked={deadlineAlerts} onCheckedChange={setDeadlineAlerts} />
-            </div>
+          <CardContent className="text-xs text-muted-foreground">
+            Live canonical PostgreSQL authorization enforced on all endpoints.
           </CardContent>
         </Card>
 
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Project Status Configuration</CardTitle>
+          <CardHeader className="pb-2">
+            <CardDescription className="text-xs">Reporting &amp; Outbound Delivery</CardDescription>
+            <CardTitle className="text-base">
+              {overview.summary.reportingTimezone} · {overview.summary.defaultCurrency}
+            </CardTitle>
           </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            {PROJECT_STATUS_CONFIG.map((st) => (
-              <StatusBadge key={st} status={st} />
-            ))}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Task Status Configuration</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2 text-xs">
-            {TASK_STATUS_CONFIG.map((item) => (
-              <div key={item.name} className="flex items-center justify-between rounded border p-2">
-                <StatusBadge status={item.name} />
-                <span className="font-mono text-muted-foreground">Default weight: {item.progress}</span>
-              </div>
-            ))}
+          <CardContent className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span>SMTP Outbound:</span>
+            <Badge variant={overview.summary.smtpConfigured ? "default" : "outline"}>
+              {overview.summary.smtpConfigured ? "Configured" : "Not Configured"}
+            </Badge>
           </CardContent>
         </Card>
       </div>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        <Link href="/settings/users" className="block">
+          <Card className="h-full transition-colors hover:border-primary/40">
+            <CardHeader>
+              <UsersIcon className="mb-1 size-5 text-primary" />
+              <CardTitle className="text-base">User &amp; Employee Management</CardTitle>
+              <CardDescription>
+                Onboard internal staff, manage account status, and update canonical role assignments.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </Link>
+
+        <Link href="/settings/roles" className="block">
+          <Card className="h-full transition-colors hover:border-primary/40">
+            <CardHeader>
+              <ShieldCheckIcon className="mb-1 size-5 text-primary" />
+              <CardTitle className="text-base">Canonical Roles</CardTitle>
+              <CardDescription>
+                Inspect the six seeded PostgreSQL roles, descriptions, and active user assignments.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </Link>
+
+        <Link href="/settings/permissions" className="block">
+          <Card className="h-full transition-colors hover:border-primary/40">
+            <CardHeader>
+              <KeyRoundIcon className="mb-1 size-5 text-primary" />
+              <CardTitle className="text-base">Permission Matrix</CardTitle>
+              <CardDescription>
+                Verify all {overview.permissions.length} seeded PostgreSQL permissions mapped to each
+                role.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </Link>
+
+        <Link href="/notifications" className="block">
+          <Card className="h-full transition-colors hover:border-primary/40">
+            <CardHeader>
+              <BellIcon className="mb-1 size-5 text-primary" />
+              <CardTitle className="text-base">Notifications &amp; Email Outbox</CardTitle>
+              <CardDescription>
+                Manage your persisted notification preferences and retry queued email deliveries.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </Link>
+
+        <Link href="/audit-logs" className="block">
+          <Card className="h-full transition-colors hover:border-primary/40">
+            <CardHeader>
+              <FileSearchIcon className="mb-1 size-5 text-primary" />
+              <CardTitle className="text-base">Security &amp; Audit Logs</CardTitle>
+              <CardDescription>
+                Inspect immutable PostgreSQL audit records for authentication, workflow, and RBAC
+                events.
+              </CardDescription>
+            </CardHeader>
+          </Card>
+        </Link>
+      </div>
     </PageContainer>
+  );
+}
+
+export default function SettingsPage() {
+  return (
+    <Suspense
+      fallback={
+        <PageContainer>
+          <LoadingSkeleton rows={5} />
+        </PageContainer>
+      }
+    >
+      <SettingsOverviewContent />
+    </Suspense>
   );
 }

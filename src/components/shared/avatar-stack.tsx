@@ -1,9 +1,14 @@
-import { UserAvatar } from "@/components/shared/user-avatar";
+import { UserAvatar, type AvatarMemberLike } from "@/components/shared/user-avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import type { AgencyMember } from "@/data";
+
+export interface AvatarStackMember extends AvatarMemberLike {
+  id: string;
+  name: string;
+  designation?: string;
+}
 
 interface AvatarStackProps {
-  members: AgencyMember[];
+  members: AvatarStackMember[];
   max?: number;
   size?: "xs" | "sm" | "md";
 }
@@ -24,7 +29,8 @@ export function AvatarStack({ members, max = 4, size = "sm" }: AvatarStackProps)
             }
           />
           <TooltipContent className="text-xs">
-            <span className="font-medium">{member.name}</span> — {member.designation}
+            <span className="font-medium">{member.name}</span>
+            {member.designation ? ` — ${member.designation}` : ""}
           </TooltipContent>
         </Tooltip>
       ))}

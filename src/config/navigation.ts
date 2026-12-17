@@ -1,10 +1,10 @@
-import type { PreviewRole } from "@/data";
+import type { RoleCode } from "@/generated/prisma/enums";
 import { PERMISSION_CODES, type PermissionCode } from "@/modules/auth";
 
 export interface NavItem {
   title: string;
   href: string;
-  roles?: PreviewRole[];
+  roles?: RoleCode[];
   requiredPermission?: PermissionCode;
   requiredAnyPermissions?: readonly PermissionCode[];
 }
@@ -27,10 +27,9 @@ export interface NavGroup {
 }
 
 export interface RoleCapability {
-  role: PreviewRole;
+  role: RoleCode;
   label: string;
   shortLabel: string;
-  demoMemberId: string;
   summary: string;
   canLaunchProject: boolean;
   canAssignPmSm: boolean;
@@ -44,12 +43,11 @@ export interface RoleCapability {
   canManageSystem: boolean;
 }
 
-export const ROLE_PREVIEW_CONFIG: Record<PreviewRole, RoleCapability> = {
+export const ROLE_PREVIEW_CONFIG: Record<RoleCode, RoleCapability> = {
   ADMIN_CEO: {
     role: "ADMIN_CEO",
     label: "Admin / CEO",
     shortLabel: "Admin / CEO",
-    demoMemberId: "emp-anik",
     summary: "Full agency visibility, cancellation & allocation approvals, KPI & monthly reports.",
     canLaunchProject: true,
     canAssignPmSm: true,
@@ -66,7 +64,6 @@ export const ROLE_PREVIEW_CONFIG: Record<PreviewRole, RoleCapability> = {
     role: "PROJECT_ASSIGNER",
     label: "Project Assigner",
     shortLabel: "Assigner",
-    demoMemberId: "emp-masrafee",
     summary:
       "Launches confirmed deals as projects and assigns Project Manager & Sales Manager (cannot assign Developers).",
     canLaunchProject: true,
@@ -84,7 +81,6 @@ export const ROLE_PREVIEW_CONFIG: Record<PreviewRole, RoleCapability> = {
     role: "PROJECT_MANAGER",
     label: "Project Manager",
     shortLabel: "PM",
-    demoMemberId: "emp-tanvir",
     summary:
       "Assigns Primary, Secondary & Additional Developers, manages milestones/tasks, and reviews deliverables.",
     canLaunchProject: false,
@@ -102,7 +98,6 @@ export const ROLE_PREVIEW_CONFIG: Record<PreviewRole, RoleCapability> = {
     role: "SALES_MANAGER",
     label: "Sales Manager",
     shortLabel: "Sales Mgr",
-    demoMemberId: "emp-nabila",
     summary:
       "Assigns dedicated Sales Members, verifies initial Client Sales Briefs, and monitors client follow-ups.",
     canLaunchProject: false,
@@ -120,7 +115,6 @@ export const ROLE_PREVIEW_CONFIG: Record<PreviewRole, RoleCapability> = {
     role: "SALES_MEMBER",
     label: "Sales Member",
     shortLabel: "Sales",
-    demoMemberId: "emp-sarah",
     summary:
       "Views all projects, records client interactions & sales updates, and submits mandatory shift handovers.",
     canLaunchProject: false,
@@ -138,7 +132,6 @@ export const ROLE_PREVIEW_CONFIG: Record<PreviewRole, RoleCapability> = {
     role: "DEVELOPER",
     label: "Developer",
     shortLabel: "Developer",
-    demoMemberId: "emp-fahim",
     summary:
       "Works on assigned projects & tasks, posts technical updates/blockers, and submits deliverables (cannot assign Developers).",
     canLaunchProject: false,
@@ -154,7 +147,7 @@ export const ROLE_PREVIEW_CONFIG: Record<PreviewRole, RoleCapability> = {
   },
 };
 
-const ALL_ROLES: PreviewRole[] = [
+const ALL_ROLES: RoleCode[] = [
   "ADMIN_CEO",
   "PROJECT_ASSIGNER",
   "PROJECT_MANAGER",

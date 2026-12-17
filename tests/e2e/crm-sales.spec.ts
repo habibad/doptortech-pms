@@ -245,15 +245,18 @@ test.describe("Stage 2.4A CRM & Sales Pipeline End-to-End", () => {
       expect(overflow, `Mobile horizontal overflow on ${mobileRoute}`).toBe(false);
     }
 
-    // 8. Sign out & verify DEVELOPER receives Access Denied (403) even with Role Preview switched
+    // 8. Sign out & verify DEVELOPER receives Access Denied (403) even with tampered localStorage preview role
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.getByRole("button", { name: new RegExp(salesManager.name, "i") }).click();
     await page.getByRole("menuitem", { name: /Sign Out/i }).click();
     await page.waitForURL(/\/login/);
 
     await signInViaUi(page, developer);
-    await page.getByRole("button", { name: /Role:/i }).click();
-    await page.getByRole("menuitem", { name: /^Admin \/ CEO/i }).click();
+    await expect(page.getByRole("button", { name: /Role:/i })).toHaveCount(0);
+    await page.evaluate(() => {
+      window.localStorage.setItem("doptortech_pms_preview_role", "ADMIN_CEO");
+    });
+    await page.reload();
 
     await page.goto("/sales/queries");
     await expect(page.getByRole("main").getByText(/Access Denied \(403\)/i)).toBeVisible();

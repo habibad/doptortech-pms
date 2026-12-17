@@ -13,6 +13,8 @@ export const idSchema = z
   .min(1, "Identifier is required.")
   .max(128, "Identifier is too long.");
 
+export const uuidSchema = z.string().trim().uuid("Identifier must be a valid UUID.");
+
 export const paginationSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(MAX_PAGE_SIZE).default(DEFAULT_PAGE_SIZE),
