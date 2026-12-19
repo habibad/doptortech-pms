@@ -1,5 +1,6 @@
 import "server-only";
 import type { NotificationDeliveryStatus, PrismaClient } from "@/generated/prisma/client";
+import { resolveCanonicalAppOrigin } from "@/lib/env.server";
 import { ConflictError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
 import {
@@ -65,15 +66,8 @@ export interface EmailProcessingSummary {
   failed: number;
 }
 
-function tryResolveAppOrigin(): string | null {
-  const origin = process.env.APP_ORIGIN?.trim();
-  if (!origin) return null;
-  try {
-    const parsed = new URL(origin);
-    return parsed.origin;
-  } catch {
-    return null;
-  }
+export function tryResolveAppOrigin(): string | null {
+  return resolveCanonicalAppOrigin();
 }
 
 export function sanitizeEmailErrorMessage(raw: string | null | undefined): string {

@@ -22,6 +22,9 @@ function buildContentSecurityPolicy(options: { isDev: boolean }): string {
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  ...(process.env.NEXT_OUTPUT_STANDALONE === "true"
+    ? { output: "standalone" as const }
+    : {}),
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

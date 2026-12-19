@@ -30,6 +30,8 @@ export default defineConfig({
       AUTH_COOKIE_NAME: "doptortech_session",
       AUTH_RATE_LIMIT_SECRET: "playwright-local-http-test-hmac-secret-32chars",
       AUTH_TRUST_PROXY: "false",
+      SMTP_HOST: "",
+      SMTP_FROM: "",
     },
   },
 });

@@ -72,7 +72,7 @@ export function jsonError(
   context?: string,
   requestId = generateCorrelationId(),
 ): NextResponse<ApiErrorResponse> {
-  logServerError(error, context);
+  logServerError(error, { context, requestId });
   const { statusCode, body } = createApiError(error, requestId);
   const headers: Record<string, string> = {
     "Cache-Control": "private, no-store",

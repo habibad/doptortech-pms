@@ -105,6 +105,8 @@ function applySetCookie(response: Response) {
 
 describe("Stage 2.4D Notifications Integration, Reliability & Security", () => {
   let prisma: PrismaClient;
+  const originalSmtpHost = process.env.SMTP_HOST;
+  const originalSmtpFrom = process.env.SMTP_FROM;
   const createdUserIds: string[] = [];
   const createdClientIds: string[] = [];
   const createdQueryIds: string[] = [];
@@ -273,6 +275,9 @@ describe("Stage 2.4D Notifications Integration, Reliability & Security", () => {
   }
 
   beforeAll(async () => {
+    // Isolate integration tests from live developer SMTP credentials in .env
+    delete process.env.SMTP_HOST;
+    delete process.env.SMTP_FROM;
     prisma = createPrismaClient(requireDatabaseUrl());
     await cleanupStageDTestData();
   });
@@ -283,6 +288,10 @@ describe("Stage 2.4D Notifications Integration, Reliability & Security", () => {
   });
 
   afterAll(async () => {
+    if (originalSmtpHost === undefined) delete process.env.SMTP_HOST;
+    else process.env.SMTP_HOST = originalSmtpHost;
+    if (originalSmtpFrom === undefined) delete process.env.SMTP_FROM;
+    else process.env.SMTP_FROM = originalSmtpFrom;
     await cleanupStageDTestData();
     await prisma.$disconnect();
   });

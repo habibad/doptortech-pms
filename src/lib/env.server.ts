@@ -2,6 +2,7 @@ import "server-only";
 
 export {
   getAuthEnv,
+  getDatabasePoolEnv,
   getDatabaseUrl,
   getPublicEnv,
   getReportingEnv,
@@ -10,8 +11,13 @@ export {
   isDatabaseConfigured,
   isValidIanaTimeZone,
   requireDatabaseUrl,
+  resolveCanonicalAppOrigin,
+  runEnvPreflight,
   validateEnv,
   type AuthEnv,
+  type DatabasePoolEnv,
+  type EnvPreflightCheck,
+  type EnvPreflightReport,
   type PublicEnv,
   type ReportingEnv,
   type ServerEnv,

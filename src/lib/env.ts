@@ -161,6 +161,46 @@ export interface ReportingEnv {
   defaultCurrency: string;
 }
 
+const databasePoolEnvSchema = z.object({
+  DATABASE_POOL_MAX: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1).max(100).default(15),
+  ),
+  DATABASE_POOL_IDLE_TIMEOUT_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1000).max(300_000).default(30_000),
+  ),
+  DATABASE_POOL_CONNECTION_TIMEOUT_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(1000).max(60_000).default(5_000),
+  ),
+  DATABASE_STATEMENT_TIMEOUT_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(0).max(300_000).default(30_000),
+  ),
+});
+
+export interface DatabasePoolEnv {
+  max: number;
+  idleTimeoutMillis: number;
+  connectionTimeoutMillis: number;
+  statementTimeoutMs: number;
+}
+
+export interface EnvPreflightCheck {
+  name: string;
+  required: boolean;
+  status: "pass" | "warn" | "fail";
+  summary: string;
+  variables: string[];
+}
+
+export interface EnvPreflightReport {
+  ok: boolean;
+  nodeEnv: string;
+  checks: EnvPreflightCheck[];
+}
+
 export function isValidIanaTimeZone(timeZone: string): boolean {
   try {
     new Intl.DateTimeFormat("en-US", { timeZone });
@@ -399,5 +439,284 @@ export function getReportingEnv(): ReportingEnv {
   return {
     reportingTimezone: rawTz,
     defaultCurrency: rawCurrency,
+  };
+}
+
+/**
+ * Validates and returns PostgreSQL connection pool sizing and timeout parameters.
+ */
+export function getDatabasePoolEnv(): DatabasePoolEnv {
+  const parsed = databasePoolEnvSchema.safeParse({
+    DATABASE_POOL_MAX: process.env.DATABASE_POOL_MAX,
+    DATABASE_POOL_IDLE_TIMEOUT_MS: process.env.DATABASE_POOL_IDLE_TIMEOUT_MS,
+    DATABASE_POOL_CONNECTION_TIMEOUT_MS: process.env.DATABASE_POOL_CONNECTION_TIMEOUT_MS,
+    DATABASE_STATEMENT_TIMEOUT_MS: process.env.DATABASE_STATEMENT_TIMEOUT_MS,
+  });
+
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid database pool environment configuration: ${formatZodIssues(parsed.error)}`,
+    );
+  }
+
+  return {
+    max: parsed.data.DATABASE_POOL_MAX,
+    idleTimeoutMillis: parsed.data.DATABASE_POOL_IDLE_TIMEOUT_MS,
+    connectionTimeoutMillis: parsed.data.DATABASE_POOL_CONNECTION_TIMEOUT_MS,
+    statementTimeoutMs: parsed.data.DATABASE_STATEMENT_TIMEOUT_MS,
+  };
+}
+
+/**
+ * Resolves the canonical primary origin from validated `APP_ORIGIN` (supports comma-separated lists).
+ * Rejects malformed origins explicitly; returns `null` when unset unless `requiredInProduction` is true.
+ */
+export function resolveCanonicalAppOrigin(
+  options: { requiredInProduction?: boolean } = {},
+): string | null {
+  const parsed = originListSchema.safeParse(process.env.APP_ORIGIN);
+  if (!parsed.success) {
+    throw new Error(`Invalid APP_ORIGIN configuration: ${formatZodIssues(parsed.error)}`);
+  }
+
+  const origins = (parsed.data ?? []).map((entry) => new URL(entry).origin);
+  if (origins.length === 0) {
+    if (options.requiredInProduction && process.env.NODE_ENV === "production") {
+      throw new Error(
+        "Invalid APP_ORIGIN configuration: APP_ORIGIN is required when NODE_ENV=production.",
+      );
+    }
+    return null;
+  }
+
+  return origins[0] ?? null;
+}
+
+/**
+ * Runs a unified, secret-free environment preflight across public, database, pool, auth, SMTP, and reporting config.
+ */
+export function runEnvPreflight(): EnvPreflightReport {
+  const checks: EnvPreflightCheck[] = [];
+  let nodeEnv = process.env.NODE_ENV?.trim() || "development";
+
+  try {
+    const serverEnv = getServerEnv();
+    nodeEnv = serverEnv.NODE_ENV;
+    checks.push({
+      name: "Core Application Environment",
+      required: true,
+      status: "pass",
+      summary: `NODE_ENV=${serverEnv.NODE_ENV}, NEXT_PUBLIC_APP_NAME="${serverEnv.NEXT_PUBLIC_APP_NAME}".`,
+      variables: ["NODE_ENV", "NEXT_PUBLIC_APP_NAME"],
+    });
+  } catch (error) {
+    checks.push({
+      name: "Core Application Environment",
+      required: true,
+      status: "fail",
+      summary: error instanceof Error ? error.message : "Invalid core environment configuration.",
+      variables: ["NODE_ENV", "NEXT_PUBLIC_APP_NAME"],
+    });
+  }
+
+  try {
+    const dbUrl = requireDatabaseUrl();
+    const parsedUrl = new URL(dbUrl);
+    const sslMode = parsedUrl.searchParams.get("sslmode")?.toLowerCase();
+    const isLocalHost =
+      parsedUrl.hostname === "localhost" ||
+      parsedUrl.hostname === "127.0.0.1" ||
+      parsedUrl.hostname === "::1";
+
+    if (sslMode === "no-verify") {
+      checks.push({
+        name: "PostgreSQL Connection (DATABASE_URL)",
+        required: true,
+        status: "fail",
+        summary:
+          "Insecure sslmode=no-verify detected in DATABASE_URL. Use sslmode=verify-full or sslmode=require for managed PostgreSQL.",
+        variables: ["DATABASE_URL"],
+      });
+    } else if (nodeEnv === "production" && !isLocalHost && sslMode === "disable") {
+      checks.push({
+        name: "PostgreSQL Connection (DATABASE_URL)",
+        required: true,
+        status: "fail",
+        summary:
+          "Non-local production PostgreSQL connection must not use sslmode=disable.",
+        variables: ["DATABASE_URL"],
+      });
+    } else if (nodeEnv === "production" && !isLocalHost && !sslMode) {
+      checks.push({
+        name: "PostgreSQL Connection (DATABASE_URL)",
+        required: true,
+        status: "warn",
+        summary: `Configured host=${parsedUrl.hostname}. Set sslmode=verify-full or sslmode=require if PostgreSQL is remote/managed.`,
+        variables: ["DATABASE_URL"],
+      });
+    } else {
+      checks.push({
+        name: "PostgreSQL Connection (DATABASE_URL)",
+        required: true,
+        status: "pass",
+        summary: `Configured for host=${parsedUrl.hostname}, database=${parsedUrl.pathname.replace(/^\//, "") || "(default)"}${sslMode ? `, sslmode=${sslMode}` : ""}.`,
+        variables: ["DATABASE_URL"],
+      });
+    }
+  } catch (error) {
+    checks.push({
+      name: "PostgreSQL Connection (DATABASE_URL)",
+      required: true,
+      status: "fail",
+      summary: error instanceof Error ? error.message : "DATABASE_URL is missing or invalid.",
+      variables: ["DATABASE_URL"],
+    });
+  }
+
+  try {
+    const poolEnv = getDatabasePoolEnv();
+    checks.push({
+      name: "PostgreSQL Pool Configuration",
+      required: false,
+      status: "pass",
+      summary: `max=${poolEnv.max}, idleTimeoutMillis=${poolEnv.idleTimeoutMillis}, connectionTimeoutMillis=${poolEnv.connectionTimeoutMillis}, statementTimeoutMs=${poolEnv.statementTimeoutMs}.`,
+      variables: [
+        "DATABASE_POOL_MAX",
+        "DATABASE_POOL_IDLE_TIMEOUT_MS",
+        "DATABASE_POOL_CONNECTION_TIMEOUT_MS",
+        "DATABASE_STATEMENT_TIMEOUT_MS",
+      ],
+    });
+  } catch (error) {
+    checks.push({
+      name: "PostgreSQL Pool Configuration",
+      required: true,
+      status: "fail",
+      summary: error instanceof Error ? error.message : "Invalid database pool settings.",
+      variables: [
+        "DATABASE_POOL_MAX",
+        "DATABASE_POOL_IDLE_TIMEOUT_MS",
+        "DATABASE_POOL_CONNECTION_TIMEOUT_MS",
+        "DATABASE_STATEMENT_TIMEOUT_MS",
+      ],
+    });
+  }
+
+  try {
+    const authEnv = getAuthEnv();
+    const isProd = authEnv.nodeEnv === "production";
+    const originStatus = authEnv.allowedOrigins.length > 0 ? authEnv.allowedOrigins.join(", ") : "unset (dev host fallback)";
+    const proxyNote = authEnv.trustProxy
+      ? `trustProxy=true (hops=${authEnv.trustedProxyHops})`
+      : "trustProxy=false (direct/untrusted proxy headers ignored)";
+
+    checks.push({
+      name: "Authentication, Session & CSRF Configuration",
+      required: isProd,
+      status: isProd && !authEnv.cookieSecure ? "warn" : "pass",
+      summary: `APP_ORIGIN=[${originStatus}], cookie=${authEnv.cookieName} (secure=${authEnv.cookieSecure}), rateLimitSecret=${authEnv.rateLimitSecret ? "configured" : "dev-fallback"}, ${proxyNote}.`,
+      variables: [
+        "APP_ORIGIN",
+        "AUTH_RATE_LIMIT_SECRET",
+        "AUTH_COOKIE_NAME",
+        "AUTH_COOKIE_SECURE",
+        "AUTH_TRUST_PROXY",
+        "AUTH_TRUSTED_PROXY_HOPS",
+      ],
+    });
+  } catch (error) {
+    checks.push({
+      name: "Authentication, Session & CSRF Configuration",
+      required: true,
+      status: "fail",
+      summary: error instanceof Error ? error.message : "Invalid auth configuration.",
+      variables: [
+        "APP_ORIGIN",
+        "AUTH_RATE_LIMIT_SECRET",
+        "AUTH_COOKIE_NAME",
+        "AUTH_COOKIE_SECURE",
+        "AUTH_TRUST_PROXY",
+        "AUTH_TRUSTED_PROXY_HOPS",
+      ],
+    });
+  }
+
+  try {
+    const smtpEnv = getSmtpEnv();
+    const hasAnyAuth = Boolean(smtpEnv.user || smtpEnv.pass);
+    if (!smtpEnv.host && !smtpEnv.from && !hasAnyAuth) {
+      checks.push({
+        name: "SMTP Transactional Email (Optional)",
+        required: false,
+        status: "warn",
+        summary: "SMTP is unconfigured; email delivery runs in safe disabled/skipped mode.",
+        variables: ["SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER", "SMTP_PASS", "SMTP_FROM"],
+      });
+    } else if (!smtpEnv.host || !smtpEnv.from) {
+      checks.push({
+        name: "SMTP Transactional Email (Optional)",
+        required: true,
+        status: "fail",
+        summary: "Partial SMTP configuration: both SMTP_HOST and SMTP_FROM are required when enabling SMTP.",
+        variables: ["SMTP_HOST", "SMTP_FROM"],
+      });
+    } else if (Boolean(smtpEnv.user) !== Boolean(smtpEnv.pass)) {
+      checks.push({
+        name: "SMTP Transactional Email (Optional)",
+        required: true,
+        status: "fail",
+        summary: "Incomplete SMTP auth credentials: both SMTP_USER and SMTP_PASS must be provided together.",
+        variables: ["SMTP_USER", "SMTP_PASS"],
+      });
+    } else if (smtpEnv.port === 465 && !smtpEnv.secure) {
+      checks.push({
+        name: "SMTP Transactional Email (Optional)",
+        required: true,
+        status: "fail",
+        summary: "Invalid SMTP TLS combination: SMTP_PORT=465 requires SMTP_SECURE=true.",
+        variables: ["SMTP_PORT", "SMTP_SECURE"],
+      });
+    } else {
+      checks.push({
+        name: "SMTP Transactional Email (Optional)",
+        required: false,
+        status: "pass",
+        summary: `Configured for host=${smtpEnv.host}, port=${smtpEnv.port}, secure=${smtpEnv.secure}, auth=${smtpEnv.user ? "configured" : "none"}.`,
+        variables: ["SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER", "SMTP_PASS", "SMTP_FROM"],
+      });
+    }
+  } catch (error) {
+    checks.push({
+      name: "SMTP Transactional Email (Optional)",
+      required: false,
+      status: "fail",
+      summary: error instanceof Error ? error.message : "Invalid SMTP configuration.",
+      variables: ["SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER", "SMTP_PASS", "SMTP_FROM"],
+    });
+  }
+
+  try {
+    const reportingEnv = getReportingEnv();
+    checks.push({
+      name: "Reporting Localization",
+      required: false,
+      status: "pass",
+      summary: `REPORTING_TIMEZONE=${reportingEnv.reportingTimezone}, REPORTING_CURRENCY=${reportingEnv.defaultCurrency}.`,
+      variables: ["REPORTING_TIMEZONE", "REPORTING_CURRENCY"],
+    });
+  } catch (error) {
+    checks.push({
+      name: "Reporting Localization",
+      required: true,
+      status: "fail",
+      summary: error instanceof Error ? error.message : "Invalid reporting configuration.",
+      variables: ["REPORTING_TIMEZONE", "REPORTING_CURRENCY"],
+    });
+  }
+
+  return {
+    ok: checks.every((c) => c.status !== "fail"),
+    nodeEnv,
+    checks,
   };
 }

@@ -1,6 +1,7 @@
 export {
   AppError,
   BadRequestError,
+  buildStructuredErrorLogEntry,
   ConflictError,
   ForbiddenError,
   logServerError,
@@ -10,5 +11,7 @@ export {
   toSafeErrorPayload,
   UnauthorizedError,
   ValidationError,
+  type LogServerErrorMeta,
   type SafeErrorPayload,
+  type StructuredErrorLogEntry,
 } from "./app-error";
