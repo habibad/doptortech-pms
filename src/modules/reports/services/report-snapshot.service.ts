@@ -1,6 +1,7 @@
 import "server-only";
 import type { Prisma, PrismaClient } from "@/generated/prisma/client";
 import type { ReportType } from "@/generated/prisma/enums";
+import { serializeCsvDocument, type CsvCellValue } from "@/lib/csv";
 import { getReportingEnv } from "@/lib/env.server";
 import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from "@/lib/errors";
 import { idSchema, parseOrThrow } from "@/lib/validations";
@@ -763,16 +764,430 @@ export async function publishMonthlyReport(
   return getPersistedMonthlyReportDetail(db, ctx, reportId);
 }
 
-function escapeCsvCell(value: string | number | null | undefined): string {
-  const s = value === null || value === undefined ? "" : String(value);
-  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
-    return `"${s.replaceAll('"', '""')}"`;
+function findMetricScore(
+  metrics: EmployeePerformanceReportDto["developerKpis"][number]["metrics"],
+  metricCode: string,
+): number | string {
+  const found = metrics.find((m) => m.metricCode === metricCode);
+  return found ? found.normalizedScore : "N/A";
+}
+
+function appendStructuredReportRows(
+  rows: CsvCellValue[][],
+  reportType: ReportType,
+  periodName: string,
+  payload: unknown,
+): void {
+  if (!payload || typeof payload !== "object") {
+    return;
   }
-  return s;
+
+  if (reportType === "MONTHLY_EXECUTIVE") {
+    const p = payload as ExecutiveOverviewReportDto;
+    rows.push(
+      ["Section", "Metric", "Value"],
+      ["Operational", "Total Queries Received", p.operational.totalQueriesReceived],
+      ["Operational", "Assigned Queries", p.operational.assignedQueries],
+      ["Operational", "Qualified Queries", p.operational.qualifiedQueries],
+      ["Operational", "Confirmed Deals", p.operational.confirmedDeals],
+      ["Operational", "Lost Deals", p.operational.lostDeals],
+      ["Operational", "Confirmed Deal Value", p.operational.confirmedDealValue],
+      ["Operational", "Projects Launched", p.operational.projectsLaunched],
+      ["Operational", "Projects Delivered", p.operational.projectsDelivered],
+      ["Operational", "Active Projects", p.operational.activeProjects],
+      ["Operational", "Projects Cancelled", p.operational.projectsCancelled],
+      ["Operational", "Overdue Tasks", p.operational.overdueTasksCount],
+      [
+        "Operational",
+        "Approved Refund Amount",
+        p.operational.approvedRefundAmount !== null ? p.operational.approvedRefundAmount : "REDACTED",
+      ],
+      [
+        "Operational",
+        "Processed Refund Amount",
+        p.operational.processedRefundAmount !== null ? p.operational.processedRefundAmount : "REDACTED",
+      ],
+      [
+        "Operational",
+        "Avg Delivery Duration (Days)",
+        p.operational.avgDeliveryDurationDays !== null ? p.operational.avgDeliveryDurationDays : "N/A",
+      ],
+      ["Comparison", "Queries Received Delta", p.previousMonthComparison.queriesReceived.delta],
+      ["Comparison", "Confirmed Deals Delta", p.previousMonthComparison.confirmedDeals.delta],
+      ["Comparison", "Projects Launched Delta", p.previousMonthComparison.projectsLaunched.delta],
+      ["Comparison", "Projects Delivered Delta", p.previousMonthComparison.projectsDelivered.delta],
+      ["Cohort", "Cohort Month", p.cohortConversion.cohortMonthLabel],
+      ["Cohort", "Queries in Cohort", p.cohortConversion.queriesInCohort],
+      ["Cohort", "Qualified from Cohort", p.cohortConversion.qualifiedFromCohort],
+      ["Cohort", "Won Deals from Cohort", p.cohortConversion.wonFromCohort],
+      ["Cohort", "Launched from Cohort", p.cohortConversion.launchedFromCohort],
+      ["Cohort", "Delivered from Cohort", p.cohortConversion.deliveredFromCohort],
+    );
+
+    if (!p.kpiOverview.redacted && p.kpiOverview.publishedDevelopers.length > 0) {
+      rows.push(
+        [],
+        [
+          "Developer KPI Overview",
+          "Employee ID",
+          "Employee Name",
+          "Designation",
+          "Period",
+          "KPI Status",
+          "KPI Score",
+          "Formula",
+          "Calculation Version",
+          "Published At",
+        ],
+      );
+      for (const dev of p.kpiOverview.publishedDevelopers) {
+        rows.push([
+          "Developer KPI",
+          dev.employeeId,
+          dev.employeeName,
+          dev.designation,
+          dev.periodName,
+          dev.resultStatus,
+          dev.finalScore ?? "INSUFFICIENT_DATA",
+          dev.formulaVersionName,
+          dev.calculationVersion,
+          dev.publishedAt ?? "",
+        ]);
+      }
+    }
+
+    if (p.servicePerformance.length > 0) {
+      rows.push(
+        [],
+        [
+          "Service Performance",
+          "Service",
+          "Queries",
+          "Confirmed Deals",
+          "Confirmed Budget",
+          "Projects",
+          "Delivered",
+        ],
+      );
+      for (const s of p.servicePerformance) {
+        rows.push([
+          "Service",
+          s.serviceName,
+          s.queriesCount,
+          s.confirmedDealsCount,
+          s.confirmedBudget,
+          s.projectsCount,
+          s.deliveredProjectsCount,
+        ]);
+      }
+    }
+    return;
+  }
+
+  if (reportType === "EMPLOYEE_PERFORMANCE") {
+    const p = payload as EmployeePerformanceReportDto;
+    rows.push(
+      ["Formula Governance", "Role / Formula", "Version", "Status"],
+      [
+        "Approved Formula",
+        p.approvedDeveloperFormula.versionName,
+        `v${p.approvedDeveloperFormula.versionNumber}`,
+        p.approvedDeveloperFormula.status,
+      ],
+    );
+    for (const f of p.unconfiguredRoleFormulas) {
+      rows.push(["Provisional Formula", `${f.roleCode} (${f.versionName})`, "", f.status]);
+    }
+
+    if (p.canViewDeveloperKpis) {
+      rows.push(
+        [],
+        [
+          "Developer KPIs",
+          "Employee ID",
+          "Employee Name",
+          "Designation",
+          "Department",
+          "Reporting Month",
+          "KPI Status",
+          "KPI Score",
+          "Approved Deliverable Completion",
+          "On-time Task Completion",
+          "Revision / Rework Score",
+          "Responsibility-based Cancellation Impact",
+          "Formula Version",
+          "Calculation Version",
+          "Published At",
+        ],
+      );
+      for (const kpi of p.developerKpis) {
+        rows.push([
+          "Developer KPI",
+          kpi.employeeId,
+          kpi.employeeName,
+          kpi.designation,
+          kpi.departmentName,
+          kpi.periodName || periodName,
+          kpi.resultStatus,
+          kpi.finalScore ?? "INSUFFICIENT_DATA",
+          findMetricScore(kpi.metrics, "APPROVED_DELIVERABLE_COMPLETION"),
+          findMetricScore(kpi.metrics, "ONTIME_TASK_COMPLETION"),
+          findMetricScore(kpi.metrics, "REVISION_REWORK_SCORE"),
+          findMetricScore(kpi.metrics, "CANCELLATION_IMPACT"),
+          kpi.formulaVersionName,
+          kpi.calculationVersion,
+          kpi.publishedAt ?? "",
+        ]);
+      }
+    } else {
+      rows.push([], ["Developer KPIs", "Visibility", "REDACTED"]);
+    }
+
+    if (p.canViewSalesWorkload) {
+      rows.push(
+        [],
+        [
+          "Sales Workload",
+          "Employee ID",
+          "Employee Name",
+          "Designation",
+          "Assigned Queries",
+          "Confirmed Deals",
+          "Confirmed Deal Value",
+          "Client Interactions",
+          "Submitted Handovers",
+          "KPI Formula Status",
+        ],
+      );
+      for (const sw of p.salesWorkload) {
+        rows.push([
+          "Sales Workload",
+          sw.employeeId,
+          sw.employeeName,
+          sw.designation,
+          sw.assignedQueriesCount,
+          sw.confirmedDealsCount,
+          sw.confirmedDealValue,
+          sw.clientInteractionsCount,
+          sw.submittedHandoversCount,
+          sw.formulaStatus,
+        ]);
+      }
+    }
+    return;
+  }
+
+  if (reportType === "SALES_CRM") {
+    const p = payload as SalesCrmReportDto;
+    rows.push(
+      ["Sales Summary", "Metric", "Value"],
+      ["Summary", "Total Queries Received", p.summary.totalQueriesReceived],
+      ["Summary", "Assigned Queries", p.summary.assignedQueriesInPeriod],
+      ["Summary", "Qualified Queries", p.summary.qualifiedQueriesInPeriod],
+      ["Summary", "Unqualified Queries", p.summary.unqualifiedQueriesInPeriod],
+      ["Summary", "Proposals Created", p.summary.proposalsCreated],
+      ["Summary", "Confirmed Deals", p.summary.confirmedDeals],
+      ["Summary", "Lost Deals", p.summary.lostDeals],
+      ["Summary", "Confirmed Deal Value", p.summary.confirmedDealValue],
+      ["Summary", "Estimated Pipeline Value", p.summary.estimatedPipelineValue],
+      ["Summary", "Operational Conversion (%)", p.summary.operationalConversionPercent ?? "N/A"],
+      ["Summary", "Cohort Conversion (%)", p.summary.cohortConversionPercent ?? "N/A"],
+      [],
+      [
+        "Lead Source",
+        "Source Name",
+        "Queries",
+        "Qualified",
+        "Confirmed Deals",
+        "Confirmed Budget",
+        "Operational Conversion (%)",
+      ],
+      ...p.byLeadSource.map((ls) => [
+        "Lead Source",
+        ls.leadSourceName,
+        ls.queriesCount,
+        ls.qualifiedCount,
+        ls.confirmedDealsCount,
+        ls.confirmedBudget,
+        ls.operationalConversionPercent ?? "N/A",
+      ]),
+      [],
+      [
+        "Sales Member",
+        "Employee ID",
+        "Employee Name",
+        "Assigned Queries",
+        "Activities",
+        "Interactions",
+        "Proposals",
+        "Confirmed Deals",
+        "Confirmed Value",
+      ],
+      ...p.bySalesMember.map((sm) => [
+        "Sales Member",
+        sm.employeeId,
+        sm.employeeName,
+        sm.assignedQueriesCount,
+        sm.activitiesLoggedCount,
+        sm.clientInteractionsCount,
+        sm.proposalsCreatedCount,
+        sm.confirmedDealsCount,
+        sm.confirmedDealValue,
+      ]),
+      [],
+      ["Recent Deals", "Deal Code", "Query Code", "Client", "Status", "Confirmed Budget", "Currency", "Event At"],
+      ...p.recentDeals.map((d) => [
+        "Deal",
+        d.dealCode,
+        d.queryCode,
+        d.clientName,
+        d.status,
+        d.confirmedBudget,
+        d.currency,
+        d.eventAt,
+      ]),
+    );
+    return;
+  }
+
+  if (reportType === "PROJECT_DELIVERY") {
+    const p = payload as ProjectDeliveryReportDto;
+    rows.push(
+      ["Project Summary", "Metric", "Value"],
+      ["Summary", "Total Portfolio Projects", p.summary.totalPortfolioProjects],
+      ["Summary", "Projects Launched in Period", p.summary.projectsLaunchedInPeriod],
+      ["Summary", "Projects Delivered in Period", p.summary.projectsDeliveredInPeriod],
+      ["Summary", "Projects Cancelled in Period", p.summary.projectsCancelledInPeriod],
+      ["Summary", "Active Projects", p.summary.activeProjectsCount],
+      ["Summary", "Task-100% Pending Delivery", p.summary.taskCompletedPendingDeliveryCount],
+      ["Summary", "Overdue Tasks", p.summary.overdueTasksCount],
+      ["Summary", "Deliverables Submitted", p.summary.deliverablesSubmittedInPeriod],
+      ["Summary", "Deliverables Approved", p.summary.deliverablesApprovedInPeriod],
+      ["Summary", "Scope Changes Requested", p.summary.scopeChangesRequestedInPeriod],
+      [],
+      [
+        "Portfolio Project",
+        "Project Code",
+        "Title",
+        "Client",
+        "Project Manager",
+        "Status",
+        "Weighted Progress (%)",
+        "Launch Date",
+        "Deadline",
+        "Delivered At",
+        "Overdue",
+      ],
+      ...p.portfolioProjects.map((pr) => [
+        "Project",
+        pr.projectCode,
+        pr.title,
+        pr.clientName,
+        pr.projectManagerName,
+        pr.status,
+        pr.weightedProgressPercent,
+        pr.launchDate,
+        pr.deadline,
+        pr.deliveredAt ?? "",
+        pr.isOverdue,
+      ]),
+      [],
+      [
+        "Project Manager Workload",
+        "Employee ID",
+        "Employee Name",
+        "Total Projects",
+        "Active Projects",
+        "Delivered Projects",
+        "Avg Progress (%)",
+      ],
+      ...p.byProjectManager.map((pm) => [
+        "PM",
+        pm.employeeId,
+        pm.employeeName,
+        pm.totalProjects,
+        pm.activeProjects,
+        pm.deliveredProjects,
+        pm.avgProgressPercent ?? "N/A",
+      ]),
+    );
+    return;
+  }
+
+  if (reportType === "CANCELLATION_REFUND") {
+    const p = payload as CancellationRefundReportDto;
+    rows.push(
+      ["Cancellation Summary", "Metric", "Value"],
+      ["Cancellations", "Requests Created", p.cancellationsSummary.requestsCreatedInPeriod],
+      ["Cancellations", "Approved in Period", p.cancellationsSummary.approvedInPeriod],
+      ["Cancellations", "Rejected in Period", p.cancellationsSummary.rejectedInPeriod],
+      ["Cancellations", "Pending Review", p.cancellationsSummary.pendingReviewCount],
+      [],
+      ["Cancellation Reason", "Reason Code", "Reason Name", "Count", "Approved Refund Amount"],
+      ...p.cancellationsByReason.map((r) => [
+        "Reason",
+        r.reasonCode,
+        r.reasonName,
+        r.cancellationsCount,
+        r.approvedRefundAmount !== null ? r.approvedRefundAmount : "REDACTED",
+      ]),
+      [],
+      ["Responsibility Attribution", "Employee ID", "Employee Name", "Designation", "Cases", "Total Share Points", "Average Share (%)"],
+      ...p.responsibilityByEmployee.map((e) => [
+        "Responsibility",
+        e.employeeId,
+        e.employeeName,
+        e.designation,
+        e.casesCount,
+        e.totalSharePoints,
+        e.averageSharePercent ?? "N/A",
+      ]),
+    );
+
+    if (p.canViewFinancialRefunds && !p.refundsSummary.redacted) {
+      rows.push(
+        [],
+        ["Refund Summary", "Metric", "Value"],
+        ["Refunds", "Approved Refund Limit Total", p.refundsSummary.approvedRefundLimitTotal ?? 0],
+        ["Refunds", "Processed Refund Amount", p.refundsSummary.processedRefundAmount ?? 0],
+        ["Refunds", "Pending / Under Review Amount", p.refundsSummary.pendingOrReviewRefundAmount ?? 0],
+        ["Refunds", "Failed Refunds Count", p.refundsSummary.failedRefundCount ?? 0],
+        ["Refunds", "Rejected Refunds Count", p.refundsSummary.rejectedRefundCount ?? 0],
+        [],
+        [
+          "Refund Ledger",
+          "Refund Code",
+          "Cancellation Code",
+          "Project Code",
+          "Status",
+          "Refund Amount",
+          "Currency",
+          "Payment Method",
+          "Payment Reference",
+          "Processed At",
+        ],
+        ...p.refundLedgerHistory.map((rf) => [
+          "Refund",
+          rf.refundCode,
+          rf.cancellationCode,
+          rf.projectCode,
+          rf.status,
+          rf.refundAmount,
+          rf.currency,
+          rf.paymentMethod ?? "",
+          rf.paymentReference ?? "",
+          rf.processedAt ?? "",
+        ]),
+      );
+    } else {
+      rows.push([], ["Refund Summary", "Financial Refund Data", "REDACTED"]);
+    }
+  }
 }
 
 /**
- * Generates an authorized CSV export directly from the exact verified persisted snapshot.
+ * Generates a formula-safe, structured CSV export directly from the verified persisted snapshot
+ * while preserving role-based financial and KPI redaction.
  */
 export async function exportPersistedReportCsv(
   db: DbClientLike,
@@ -780,7 +1195,7 @@ export async function exportPersistedReportCsv(
   rawReportId: string,
 ): Promise<{ filename: string; csvContent: string }> {
   const detail = await getPersistedMonthlyReportDetail(db, ctx, rawReportId);
-  const rows: string[][] = [
+  const rows: CsvCellValue[][] = [
     ["Report ID", detail.id],
     ["Period", detail.periodName],
     ["Report Type", detail.reportType],
@@ -789,47 +1204,13 @@ export async function exportPersistedReportCsv(
     ["Reporting Timezone", detail.reportingTimezone],
     ["Generated At", detail.generatedAt],
     ["Published At", detail.publishedAt ?? "Unpublished"],
+    ...(detail.notes ? ([["Notes", detail.notes]] as CsvCellValue[][]) : []),
     [],
-    ["Section", "Metric", "Value"],
   ];
 
-  const payload = detail.snapshotPayload;
-  if (detail.reportType === "MONTHLY_EXECUTIVE" && payload && typeof payload === "object") {
-    const p = payload as ExecutiveOverviewReportDto;
-    rows.push(
-      ["Operational", "Total Queries Received", String(p.operational.totalQueriesReceived)],
-      ["Operational", "Qualified Queries", String(p.operational.qualifiedQueries)],
-      ["Operational", "Confirmed Deals", String(p.operational.confirmedDeals)],
-      ["Operational", "Projects Launched", String(p.operational.projectsLaunched)],
-      ["Operational", "Projects Delivered", String(p.operational.projectsDelivered)],
-      ["Operational", "Active Projects", String(p.operational.activeProjects)],
-      ["Operational", "Projects Cancelled", String(p.operational.projectsCancelled)],
-      [
-        "Operational",
-        "Approved Refund Amount",
-        p.operational.approvedRefundAmount !== null ? String(p.operational.approvedRefundAmount) : "REDACTED",
-      ],
-      [
-        "Operational",
-        "Processed Refund Amount",
-        p.operational.processedRefundAmount !== null ? String(p.operational.processedRefundAmount) : "REDACTED",
-      ],
-      [
-        "Operational",
-        "Avg Delivery Duration (Days)",
-        p.operational.avgDeliveryDurationDays !== null ? String(p.operational.avgDeliveryDurationDays) : "N/A",
-      ],
-      ["Cohort", "Cohort Month", p.cohortConversion.cohortMonthLabel],
-      ["Cohort", "Queries in Cohort", String(p.cohortConversion.queriesInCohort)],
-      ["Cohort", "Won Deals from Cohort", String(p.cohortConversion.wonFromCohort)],
-      ["Cohort", "Launched from Cohort", String(p.cohortConversion.launchedFromCohort)],
-      ["Cohort", "Delivered from Cohort", String(p.cohortConversion.deliveredFromCohort)],
-    );
-  } else {
-    rows.push(["Snapshot", "Payload JSON", JSON.stringify(payload ?? {})]);
-  }
+  appendStructuredReportRows(rows, detail.reportType, detail.periodName, detail.snapshotPayload);
 
-  const csvContent = rows.map((r) => r.map(escapeCsvCell).join(",")).join("\r\n");
+  const csvContent = serializeCsvDocument(rows, { includeUtf8Bom: true });
   const filename = `doptortech-${detail.reportType.toLowerCase()}-${detail.periodStartDate.slice(0, 7)}-v${detail.versionNumber}.csv`;
   return { filename, csvContent };
 }

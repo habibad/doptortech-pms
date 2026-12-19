@@ -21,7 +21,12 @@ import {
 } from "@/server/auth/session";
 import { resolveAuthorizationContext } from "@/server/security/authorization";
 import type { AuthorizationContext } from "@/server/security/permissions";
+import {
+  buildPasswordResetEmailContent,
+  buildPasswordResetUrl,
+} from "@/server/auth/password-reset-email";
 import { generateOpaqueToken, hashOpaqueToken, normalizeEmail } from "@/server/auth/tokens";
+import { sendTransactionalEmail } from "@/server/email/email.service";
 
 // Syntactically valid dummy PHC Argon2id digest used solely for constant-work timing equalization
 // when the target email does not exist. Not usable as a credential.
@@ -296,6 +301,8 @@ export async function requestPasswordReset(
     where: { email: normalized },
     select: {
       id: true,
+      name: true,
+      email: true,
       isActive: true,
       employee: {
         select: { isActive: true },
@@ -314,7 +321,7 @@ export async function requestPasswordReset(
   const { rawToken, tokenHash } = generateOpaqueToken(32);
   const expiresAt = new Date(now.getTime() + authEnv.resetTokenTtlMinutes * 60 * 1000);
 
-  await db.$transaction(async (tx) => {
+  const createdToken = await db.$transaction(async (tx) => {
     // Invalidate older unused reset tokens for this user to keep one valid pending token.
     await tx.passwordResetToken.updateMany({
       where: {
@@ -326,12 +333,15 @@ export async function requestPasswordReset(
       },
     });
 
-    await tx.passwordResetToken.create({
+    const tokenRecord = await tx.passwordResetToken.create({
       data: {
         userId: user.id,
         tokenHash,
         expiresAt,
         requestedIp: params.ipAddress ? params.ipAddress.slice(0, 64) : null,
+      },
+      select: {
+        id: true,
       },
     });
 
@@ -345,10 +355,68 @@ export async function requestPasswordReset(
         expiresAt: expiresAt.toISOString(),
       },
     });
+
+    return tokenRecord;
   });
 
+  const shouldExposeDevToken =
+    authEnv.nodeEnv !== "production" && authEnv.exposeDevResetToken;
+
+  const resetUrl = buildPasswordResetUrl(rawToken);
+  const emailContent = buildPasswordResetEmailContent({
+    recipientName: user.name,
+    resetUrl,
+    ttlMinutes: authEnv.resetTokenTtlMinutes,
+  });
+
+  let emailResult: {
+    configured: boolean;
+    delivered: boolean;
+    messageId: string | null;
+    reason?: string;
+  };
+
+  try {
+    emailResult = await sendTransactionalEmail({
+      to: user.email,
+      subject: emailContent.subject,
+      text: emailContent.text,
+      html: emailContent.html,
+    });
+  } catch {
+    emailResult = {
+      configured: true,
+      delivered: false,
+      messageId: null,
+      reason: "Password reset email dispatch failed.",
+    };
+  }
+
+  if (!emailResult.delivered) {
+    console.warn(
+      `[auth:forgot-password] Reset email not delivered (configured=${emailResult.configured}, tokenId=${createdToken.id})`,
+    );
+
+    if (!shouldExposeDevToken) {
+      // Avoid leaving a dangling live token in DB if neither SMTP nor a dev token sink delivered it.
+      try {
+        await db.passwordResetToken.updateMany({
+          where: {
+            id: createdToken.id,
+            usedAt: null,
+          },
+          data: {
+            usedAt: new Date(),
+          },
+        });
+      } catch {
+        // Keep response neutral even if compensating cleanup fails.
+      }
+    }
+  }
+
   // Never possible when NODE_ENV === "production".
-  if (authEnv.nodeEnv !== "production" && authEnv.exposeDevResetToken) {
+  if (shouldExposeDevToken) {
     return {
       ...neutralResponse,
       devResetToken: rawToken,

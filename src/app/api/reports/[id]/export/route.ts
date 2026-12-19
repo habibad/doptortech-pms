@@ -17,11 +17,12 @@ export async function GET(
     const actor = await requireAuthenticatedUser(prisma);
     const ctx = createServiceContext(actor, request);
     const { filename, csvContent } = await exportPersistedReportCsv(prisma, ctx, id);
+    const safeFilename = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
     const res = new NextResponse(csvContent, {
       status: 200,
       headers: {
         "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Content-Disposition": `attachment; filename="${safeFilename}"`,
       },
     });
     return withNoStoreHeaders(res);

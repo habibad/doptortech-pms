@@ -20,6 +20,7 @@
     "auth:provision-admin": "tsx --conditions=react-server scripts/provision-admin.ts",
     "auth:cleanup": "tsx --conditions=react-server scripts/cleanup-auth-state.ts",
     "notifications:process": "tsx --conditions=react-server scripts/process-notifications.ts",
+    "smtp:verify": "tsx --conditions=react-server scripts/verify-smtp.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",

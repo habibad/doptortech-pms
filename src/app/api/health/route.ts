@@ -1,34 +1,29 @@
 import { NextResponse, connection } from "next/server";
-import { getServerEnv } from "@/lib/env.server";
 import { checkDatabaseHealth } from "@/lib/prisma";
 
+/**
+ * Minimal public service availability endpoint.
+ * Intentionally omits runtime environment, database hosts, latency timings,
+ * exception messages, and internal configuration details.
+ */
 export async function GET(): Promise<NextResponse> {
   await connection();
-
-  let environment = process.env.NODE_ENV ?? "development";
-  try {
-    environment = getServerEnv().NODE_ENV;
-  } catch {
-    // Keep health endpoint resilient if optional/public env vars are not yet loaded.
-  }
 
   const database = await checkDatabaseHealth();
   const isHealthy = database.status === "connected";
 
   const payload = {
     status: isHealthy ? "ok" : "unavailable",
-    environment,
+    service: "doptortech-pms",
     timestamp: new Date().toISOString(),
-    database:
-      database.status === "connected"
-        ? { status: "connected", latencyMs: database.latencyMs }
-        : { status: database.status, message: database.reason },
   };
 
   return NextResponse.json(payload, {
     status: isHealthy ? 200 : 503,
     headers: {
-      "Cache-Control": "no-store",
+      "Cache-Control": "private, no-store",
+      Pragma: "no-cache",
+      "X-Content-Type-Options": "nosniff",
     },
   });
 }

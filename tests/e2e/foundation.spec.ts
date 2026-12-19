@@ -38,12 +38,16 @@ test("enforces login redirect, sign-in, protected dashboard access, health check
   await expect(page.getByRole("heading", { name: "Agency Operations Dashboard" })).toBeVisible();
   await expect(page.getByText(e2eUser.name)).toBeVisible();
 
-  // 4. Health endpoint remains accessible and healthy
+  // 4. Health endpoint remains accessible with minimal Stage C payload
   const healthResponse = await request.get("/api/health");
   expect([200, 503]).toContain(healthResponse.status());
-  const payload = (await healthResponse.json()) as { status: string; database: { status: string } };
+  const payload = (await healthResponse.json()) as Record<string, unknown>;
   expect(["ok", "unavailable"]).toContain(payload.status);
-  expect(["connected", "unconfigured", "unavailable"]).toContain(payload.database.status);
+  expect(payload.service).toBe("doptortech-pms");
+  expect(typeof payload.timestamp).toBe("string");
+  expect(payload.database).toBeUndefined();
+  expect(payload.environment).toBeUndefined();
+  expect(healthResponse.headers()["cache-control"]).toBe("private, no-store");
 
   // 5. Logout revokes session and redirects back to /login; protected route blocks again
   await page.getByRole("button", { name: new RegExp(e2eUser.name) }).click();

@@ -24,6 +24,15 @@ export interface SmtpVerificationResult {
   message: string;
 }
 
+function scrubSmtpError(raw: unknown): string {
+  const message = raw instanceof Error ? raw.message : "SMTP operation failed.";
+  const scrubbed = message
+    .replace(/(password|pass|secret|token|user|auth)\s*[:=]\s*\S+/gi, "$1=[REDACTED]")
+    .replace(/[\r\n]+/g, " ")
+    .trim();
+  return (scrubbed || "SMTP operation failed.").slice(0, 300);
+}
+
 function buildTransporter() {
   const smtp = getSmtpEnv();
   if (!smtp.configured || !smtp.host || !smtp.from) {
@@ -44,6 +53,9 @@ function buildTransporter() {
             },
           }
         : {}),
+      tls: {
+        minVersion: "TLSv1.2",
+      },
       connectionTimeout: 8_000,
       greetingTimeout: 8_000,
       socketTimeout: 10_000,
@@ -80,7 +92,7 @@ export async function verifySmtpConnection(): Promise<SmtpVerificationResult> {
       verified: false,
       host: built.smtp.host,
       port: built.smtp.port,
-      message: error instanceof Error ? error.message : "SMTP connection verification failed.",
+      message: scrubSmtpError(error),
     };
   }
 }
@@ -121,7 +133,7 @@ export async function sendTransactionalEmail(
       configured: true,
       delivered: false,
       messageId: null,
-      reason: error instanceof Error ? error.message : "SMTP delivery failed.",
+      reason: scrubSmtpError(error),
     };
   }
 }

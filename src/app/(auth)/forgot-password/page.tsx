@@ -66,7 +66,7 @@ export default function ForgotPasswordPage() {
       <CardHeader className="space-y-1">
         <CardTitle className="text-xl">Reset your password</CardTitle>
         <CardDescription>
-          Enter your agency email address to prepare a single-use password reset token.
+          Enter your agency email address to receive a single-use password reset link.
         </CardDescription>
       </CardHeader>
 

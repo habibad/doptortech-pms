@@ -54,7 +54,14 @@ export function jsonSuccess<T>(
   status = 200,
   requestId = generateCorrelationId(),
 ): NextResponse<ApiSuccessResponse<T>> {
-  return NextResponse.json(createApiSuccess(data, requestId), { status });
+  return NextResponse.json(createApiSuccess(data, requestId), {
+    status,
+    headers: {
+      "Cache-Control": "private, no-store",
+      Pragma: "no-cache",
+      Vary: "Cookie",
+    },
+  });
 }
 
 /**
@@ -67,7 +74,11 @@ export function jsonError(
 ): NextResponse<ApiErrorResponse> {
   logServerError(error, context);
   const { statusCode, body } = createApiError(error, requestId);
-  const headers: HeadersInit = {};
+  const headers: Record<string, string> = {
+    "Cache-Control": "private, no-store",
+    Pragma: "no-cache",
+    Vary: "Cookie",
+  };
   if (error instanceof TooManyRequestsError && error.retryAfterSeconds !== undefined) {
     headers["Retry-After"] = String(Math.max(1, Math.ceil(error.retryAfterSeconds)));
   }
