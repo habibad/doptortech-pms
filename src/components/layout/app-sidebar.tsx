@@ -79,7 +79,7 @@ export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
   return (
     <aside
       className={cn(
-        "flex h-full flex-col border-r bg-sidebar text-sidebar-foreground transition-all duration-200",
+        "flex h-full min-h-0 flex-1 flex-col overflow-hidden border-r bg-sidebar text-sidebar-foreground transition-all duration-200",
         collapsed ? "w-[68px]" : "w-64",
       )}
     >
@@ -93,18 +93,18 @@ export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-xs">
             <Layers3Icon className="size-4" />
           </div>
-        {!collapsed ? (
-          <div className="flex flex-col leading-none">
-            <span className="truncate text-sm font-semibold tracking-tight">DoptorTech</span>
-            <span className="text-[11px] font-medium text-muted-foreground">Agency PMS</span>
-          </div>
-        ) : null}
+          {!collapsed ? (
+            <div className="flex flex-col leading-none">
+              <span className="truncate text-sm font-semibold tracking-tight">DoptorTech</span>
+              <span className="text-[11px] font-medium text-muted-foreground">Agency PMS</span>
+            </div>
+          ) : null}
         </Link>
       </div>
 
       {/* Navigation groups */}
-      <ScrollArea className="flex-1 px-2.5 py-3">
-        <nav aria-label="Main navigation" className="space-y-2">
+      <ScrollArea className="min-h-0 flex-1 overflow-hidden [&_[data-slot=scroll-area-viewport]]:overscroll-contain">
+        <nav aria-label="Main navigation" className="space-y-2 px-2.5 py-3">
           {visibleGroups.map((group) => {
             const Icon = GROUP_ICONS[group.iconName];
             const isOpen = openGroups[group.id] ?? true;
@@ -200,17 +200,16 @@ export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
 
       {/* Active role footer */}
       {!collapsed ? (
-        <div className="border-t bg-muted/30 px-3.5 py-2.5 text-xs">
+        <div className="shrink-0 border-t bg-muted/30 px-3.5 py-2.5 text-xs">
           <div className="font-medium text-foreground">
             {canPreviewRoles && isPreviewActive
               ? `Preview: ${capabilities.label}`
-              : `Role: ${
-                  user?.roles.length
-                    ? user.roles
-                        .map((r) => ROLE_PREVIEW_CONFIG[r]?.label ?? r)
-                        .join(" · ")
-                    : capabilities.label
-                }`}
+              : `Role: ${user?.roles.length
+                ? user.roles
+                  .map((r) => ROLE_PREVIEW_CONFIG[r]?.label ?? r)
+                  .join(" · ")
+                : capabilities.label
+              }`}
           </div>
           <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
             {canPreviewRoles && isPreviewActive

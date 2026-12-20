@@ -11,7 +11,7 @@ interface ResponsiveSidebarProps {
 export function ResponsiveSidebar({ open, onOpenChange }: ResponsiveSidebarProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent side="left" className="w-64 p-0">
+      <SheetContent side="left" className="w-64 gap-0 overflow-hidden p-0">
         <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
         <AppSidebar onNavigate={() => onOpenChange(false)} />
       </SheetContent>

@@ -127,5 +127,39 @@ test.describe("Phase 2.5 Stage B — Production Shell, Navigation & Route Alignm
     await expect(page.getByRole("heading", { name: "Database Permission Matrix" })).toBeVisible();
     await expect(page.getByText("19 Seeded Permissions")).toBeVisible();
     await expect(page.getByText("projects:launch")).toBeVisible();
+
+    // Short desktop viewport (1280x700): sidebar menu scrolls independently & role footer stays pinned
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await page.goto("/dashboard");
+    const sidebar = page.locator("aside").first();
+    const roleFooter = sidebar.getByText(/^Role: Admin \/ CEO/);
+    await expect(roleFooter).toBeVisible();
+    const footerBefore = await roleFooter.boundingBox();
+    expect(footerBefore).not.toBeNull();
+    expect(footerBefore!.y + footerBefore!.height).toBeLessThanOrEqual(700);
+
+    const scrollMetrics = await page.evaluate(async () => {
+      const aside = document.querySelector("aside");
+      const viewport = aside?.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      if (!viewport) return null;
+      const beforeScrollY = window.scrollY;
+      viewport.scrollTop = 200;
+      await new Promise((r) => setTimeout(r, 50));
+      return {
+        scrollHeight: viewport.scrollHeight,
+        clientHeight: viewport.clientHeight,
+        scrollTop: viewport.scrollTop,
+        windowScrollYAfter: window.scrollY,
+        beforeScrollY,
+      };
+    });
+    expect(scrollMetrics).not.toBeNull();
+    expect(scrollMetrics!.scrollHeight).toBeGreaterThan(scrollMetrics!.clientHeight);
+    expect(scrollMetrics!.scrollTop).toBeGreaterThan(0);
+    expect(scrollMetrics!.windowScrollYAfter).toBe(scrollMetrics!.beforeScrollY);
+
+    const footerAfter = await roleFooter.boundingBox();
+    expect(footerAfter).not.toBeNull();
+    expect(Math.round(footerAfter!.y)).toBe(Math.round(footerBefore!.y));
   });
 });

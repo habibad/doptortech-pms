@@ -16,7 +16,7 @@ export function AppShell({ children }: AppShellProps) {
   return (
     <div className="flex min-h-screen w-full bg-background text-foreground">
       {/* Desktop persistent collapsible sidebar */}
-      <div className="sticky top-0 hidden h-screen shrink-0 lg:block">
+      <div className="sticky top-0 hidden h-dvh shrink-0 overflow-hidden lg:flex lg:flex-col">
         <AppSidebar collapsed={sidebarCollapsed} />
       </div>
 
