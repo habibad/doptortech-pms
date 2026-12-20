@@ -103,7 +103,10 @@ export function AppSidebar({ collapsed = false, onNavigate }: AppSidebarProps) {
       </div>
 
       {/* Navigation groups */}
-      <ScrollArea className="min-h-0 flex-1 overflow-hidden [&_[data-slot=scroll-area-viewport]]:overscroll-contain">
+      <ScrollArea
+        hideScrollbar
+        className="min-h-0 flex-1 overflow-hidden [&_[data-slot=scroll-area-viewport]]:overscroll-contain"
+      >
         <nav aria-label="Main navigation" className="space-y-2 px-2.5 py-3">
           {visibleGroups.map((group) => {
             const Icon = GROUP_ICONS[group.iconName];

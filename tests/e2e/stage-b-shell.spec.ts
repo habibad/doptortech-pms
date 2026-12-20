@@ -132,6 +132,7 @@ test.describe("Phase 2.5 Stage B — Production Shell, Navigation & Route Alignm
     await page.setViewportSize({ width: 1280, height: 700 });
     await page.goto("/dashboard");
     const sidebar = page.locator("aside").first();
+    await expect(sidebar.locator('[data-slot="scroll-area-scrollbar"]')).toHaveCount(0);
     const roleFooter = sidebar.getByText(/^Role: Admin \/ CEO/);
     await expect(roleFooter).toBeVisible();
     const footerBefore = await roleFooter.boundingBox();
