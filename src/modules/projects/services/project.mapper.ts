@@ -6,7 +6,9 @@ import type {
 } from "@/server/repositories";
 import type {
   AssignableEmployeeOptionDto,
+  HighPriorityAckDto,
   ProjectDetailDto,
+  ProjectHighPriorityCaseDto,
   ProjectSummaryDto,
 } from "../types/project.types";
 
@@ -262,6 +264,97 @@ export function toProjectDetailDto(
       actorName: act.actor.user.name,
       actorDesignation: act.actor.designation,
     })),
+    ...(() => {
+      const activeDevs = record.assignments.filter(
+        (a) =>
+          a.endedAt === null &&
+          (a.assignmentRole === "PRIMARY_DEVELOPER" ||
+            a.assignmentRole === "SECONDARY_DEVELOPER" ||
+            a.assignmentRole === "ADDITIONAL_DEVELOPER"),
+      );
+      const nowMs = Date.now();
+      const mappedCases: ProjectHighPriorityCaseDto[] = record.highPriorityCases.map((hp) => {
+        const endMs = hp.resolvedAt ? hp.resolvedAt.getTime() : nowMs;
+        const daysElapsed = Math.max(0, Math.floor((endMs - hp.escalatedAt.getTime()) / 86_400_000));
+        const ackMap = new Map(hp.acknowledgements.map((a) => [a.employeeId, a]));
+
+        const developerAcknowledgements: HighPriorityAckDto[] =
+          hp.status === "ACTIVE"
+            ? activeDevs.map((dev) => {
+                const existingAck = ackMap.get(dev.employee.id);
+                return {
+                  id: existingAck?.id ?? `${hp.id}:${dev.employee.id}`,
+                  employeeId: dev.employee.id,
+                  employeeName: dev.employee.user.name,
+                  designation: dev.employee.designation,
+                  assignmentRole: dev.assignmentRole,
+                  acknowledged: Boolean(existingAck),
+                  acknowledgedAt: existingAck ? existingAck.acknowledgedAt.toISOString() : null,
+                  note: existingAck?.note ?? null,
+                };
+              })
+            : hp.acknowledgements.map((a) => ({
+                id: a.id,
+                employeeId: a.employeeId,
+                employeeName: a.employee.user.name,
+                designation: a.employee.designation,
+                assignmentRole: null,
+                acknowledged: true,
+                acknowledgedAt: a.acknowledgedAt.toISOString(),
+                note: a.note ?? null,
+              }));
+
+        // Preserve acknowledgements from developers who were later unassigned while ACTIVE
+        if (hp.status === "ACTIVE") {
+          for (const ack of hp.acknowledgements) {
+            if (!developerAcknowledgements.some((d) => d.employeeId === ack.employeeId)) {
+              developerAcknowledgements.push({
+                id: ack.id,
+                employeeId: ack.employeeId,
+                employeeName: ack.employee.user.name,
+                designation: ack.employee.designation,
+                assignmentRole: null,
+                acknowledged: true,
+                acknowledgedAt: ack.acknowledgedAt.toISOString(),
+                note: ack.note ?? null,
+              });
+            }
+          }
+        }
+
+        const acknowledgedCount = developerAcknowledgements.filter((d) => d.acknowledged).length;
+
+        return {
+          id: hp.id,
+          projectId: hp.projectId,
+          status: hp.status,
+          reason: hp.reason,
+          previousPriority: hp.previousPriority,
+          escalatedPriority: hp.escalatedPriority,
+          escalatedAt: hp.escalatedAt.toISOString(),
+          escalatedById: hp.escalatedBy.id,
+          escalatedByName: hp.escalatedBy.user.name,
+          daysElapsed,
+          lastReminderDaySent: hp.lastReminderDaySent,
+          lastReminderSentAt: hp.lastReminderSentAt ? hp.lastReminderSentAt.toISOString() : null,
+          resolvedAt: hp.resolvedAt ? hp.resolvedAt.toISOString() : null,
+          resolvedById: hp.resolvedBy?.id ?? null,
+          resolvedByName: hp.resolvedBy?.user.name ?? null,
+          solvedByDeveloperId: hp.solvedByDeveloper?.id ?? null,
+          solvedByDeveloperName: hp.solvedByDeveloper?.user.name ?? null,
+          solvedByDeveloperDesignation: hp.solvedByDeveloper?.designation ?? null,
+          resolutionSummary: hp.resolutionSummary ?? null,
+          developerAcknowledgements,
+          acknowledgedCount,
+          requiredDeveloperCount:
+            hp.status === "ACTIVE" ? activeDevs.length : developerAcknowledgements.length,
+        };
+      });
+      return {
+        activeHighPriority: mappedCases.find((c) => c.status === "ACTIVE") ?? null,
+        highPriorityCases: mappedCases,
+      };
+    })(),
     candidates: {
       projectManagers: candidates.filter((c) => c.roles.includes("PROJECT_MANAGER")),
       salesManagers: candidates.filter((c) => c.roles.includes("SALES_MANAGER")),

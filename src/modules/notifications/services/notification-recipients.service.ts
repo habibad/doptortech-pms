@@ -106,6 +106,7 @@ export async function getTaskAssignedUserIds(
   const rows = await db.taskAssignment.findMany({
     where: {
       taskId,
+      endedAt: null,
       employee: {
         isActive: true,
         user: { isActive: true },

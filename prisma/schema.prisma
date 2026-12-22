@@ -100,6 +100,11 @@ enum PriorityLevel {
   URGENT
 }
 
+enum HighPriorityEscalationStatus {
+  ACTIVE
+  RESOLVED
+}
+
 enum ProjectAssignmentRole {
   PROJECT_MANAGER
   SALES_MANAGER
@@ -420,6 +425,10 @@ model Employee {
   projectDeadlineChanges      ProjectDeadlineHistory[]
   projectStatusChanges        ProjectStatusHistory[]
   projectPriorityChanges      ProjectPriorityHistory[]
+  highPriorityEscalations     ProjectHighPriorityCase[]          @relation("HighPriorityEscalatedBy")
+  highPriorityResolutions     ProjectHighPriorityCase[]          @relation("HighPriorityResolvedBy")
+  highPrioritySolvedCases     ProjectHighPriorityCase[]          @relation("HighPrioritySolvedByDeveloper")
+  highPriorityAcknowledgements ProjectHighPriorityAcknowledgement[]
   scopeChangesRequested       ScopeChangeRequest[]        @relation("ScopeRequestedBy")
   scopeChangesReviewed        ScopeChangeRequest[]        @relation("ScopeReviewedBy")
   approvedScopeVersions       ProjectScopeVersion[]
@@ -803,6 +812,7 @@ model Project {
   deadlineHistory   ProjectDeadlineHistory[]
   statusHistory     ProjectStatusHistory[]
   priorityHistory   ProjectPriorityHistory[]
+  highPriorityCases ProjectHighPriorityCase[]
   scopeChanges      ScopeChangeRequest[]
   scopeVersions     ProjectScopeVersion[]
   milestones        Milestone[]
@@ -895,6 +905,7 @@ model ProjectPriorityHistory {
   changedById String        @map("changed_by") @db.Uuid
   oldPriority PriorityLevel @map("old_priority")
   newPriority PriorityLevel @map("new_priority")
+  reason      String?       @db.Text
   changedAt   DateTime      @default(now()) @map("changed_at") @db.Timestamptz(6)
 
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Restrict)
@@ -902,6 +913,50 @@ model ProjectPriorityHistory {
 
   @@index([projectId, changedAt(sort: Desc)])
   @@map("project_priority_history")
+}
+
+model ProjectHighPriorityCase {
+  id                  String                       @id @default(uuid()) @db.Uuid
+  projectId           String                       @map("project_id") @db.Uuid
+  escalatedById       String                       @map("escalated_by") @db.Uuid
+  reason              String                       @db.Text
+  previousPriority    PriorityLevel                @map("previous_priority")
+  escalatedPriority   PriorityLevel                @default(HIGH) @map("escalated_priority")
+  status              HighPriorityEscalationStatus @default(ACTIVE)
+  escalatedAt         DateTime                     @default(now()) @map("escalated_at") @db.Timestamptz(6)
+  lastReminderDaySent Int                          @default(0) @map("last_reminder_day_sent")
+  lastReminderSentAt  DateTime?                    @map("last_reminder_sent_at") @db.Timestamptz(6)
+  resolvedById        String?                      @map("resolved_by") @db.Uuid
+  solvedByDeveloperId String?                      @map("solved_by_developer_id") @db.Uuid
+  resolutionSummary   String?                      @map("resolution_summary") @db.Text
+  resolvedAt          DateTime?                    @map("resolved_at") @db.Timestamptz(6)
+  createdAt           DateTime                     @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime                     @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  project           Project                            @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  escalatedBy       Employee                           @relation("HighPriorityEscalatedBy", fields: [escalatedById], references: [id], onDelete: Restrict)
+  resolvedBy        Employee?                          @relation("HighPriorityResolvedBy", fields: [resolvedById], references: [id], onDelete: Restrict)
+  solvedByDeveloper Employee?                          @relation("HighPrioritySolvedByDeveloper", fields: [solvedByDeveloperId], references: [id], onDelete: Restrict)
+  acknowledgements  ProjectHighPriorityAcknowledgement[]
+
+  @@index([projectId, escalatedAt(sort: Desc)])
+  @@index([status, escalatedAt])
+  @@map("project_high_priority_cases")
+}
+
+model ProjectHighPriorityAcknowledgement {
+  id             String   @id @default(uuid()) @db.Uuid
+  escalationId   String   @map("escalation_id") @db.Uuid
+  employeeId     String   @map("employee_id") @db.Uuid
+  note           String?  @db.Text
+  acknowledgedAt DateTime @default(now()) @map("acknowledged_at") @db.Timestamptz(6)
+
+  escalation ProjectHighPriorityCase @relation(fields: [escalationId], references: [id], onDelete: Cascade)
+  employee   Employee                @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+
+  @@unique([escalationId, employeeId])
+  @@index([employeeId, acknowledgedAt(sort: Desc)])
+  @@map("project_high_priority_acknowledgements")
 }
 
 model ScopeChangeRequest {

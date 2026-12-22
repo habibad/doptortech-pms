@@ -433,6 +433,7 @@ export interface AgencyDashboardDto {
     projectsOnHold: number;
     pendingTasks: number;
     overdueTasks: number;
+    overdueMilestones: number;
     activeClientQueries: number | null;
   };
   taskStatusDistribution: Array<{
@@ -470,6 +471,8 @@ export interface AgencyDashboardDto {
     status: string;
     progressPercent: number;
     deadline: string;
+    isOverdue: boolean;
+    daysOverdue: number;
   }>;
   upcomingDeadlines: Array<{
     id: string;
@@ -480,6 +483,7 @@ export interface AgencyDashboardDto {
     statusCode: string;
     deadline: string;
     isOverdue: boolean;
+    daysOverdue: number;
   }>;
   recentHandovers: Array<{
     id: string;
@@ -498,5 +502,24 @@ export interface AgencyDashboardDto {
     title: string;
     authorName: string;
     createdAt: string;
+  }>;
+  highPriorityProjects: Array<{
+    escalationId: string;
+    projectId: string;
+    projectCode: string;
+    projectTitle: string;
+    clientName: string;
+    reason: string;
+    escalatedByName: string;
+    escalatedAt: string;
+    daysElapsed: number;
+    acknowledgedCount: number;
+    requiredDeveloperCount: number;
+    currentUserPendingAck: boolean;
+    developers: Array<{
+      employeeId: string;
+      name: string;
+      acknowledged: boolean;
+    }>;
   }>;
 }

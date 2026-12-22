@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIcon,
   AlertCircleIcon,
+  AlertTriangleIcon,
   ArrowLeftRightIcon,
   BarChart3Icon,
   BriefcaseIcon,
@@ -192,6 +193,211 @@ export default function DashboardPage() {
             />
           </div>
 
+          <Card
+            className={
+              data.highPriorityProjects.length > 0
+                ? "border-amber-500/50 bg-amber-500/5"
+                : undefined
+            }
+          >
+            <CardHeader className="pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangleIcon
+                    className={
+                      data.highPriorityProjects.length > 0
+                        ? "size-4 text-amber-600 dark:text-amber-400"
+                        : "size-4 text-muted-foreground"
+                    }
+                  />
+                  <div>
+                    <CardTitle className="text-base">Active High Priority Projects</CardTitle>
+                    <CardDescription>
+                      Unresolved high-priority escalations requiring developer acknowledgement and
+                      Sales / Sales Manager / CEO resolution. Resolved items leave this list
+                      automatically.
+                    </CardDescription>
+                  </div>
+                </div>
+                <Badge
+                  variant={data.highPriorityProjects.length > 0 ? "destructive" : "secondary"}
+                >
+                  {data.highPriorityProjects.length} Active
+                </Badge>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {data.highPriorityProjects.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No unresolved high-priority projects right now.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {data.highPriorityProjects.map((hp) => (
+                    <div
+                      key={hp.escalationId}
+                      className="flex flex-col justify-between gap-3 rounded-lg border bg-background p-3.5 md:flex-row md:items-center"
+                    >
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link
+                            href={`/projects/${hp.projectId}`}
+                            className="font-mono text-xs font-semibold text-primary hover:underline"
+                          >
+                            {hp.projectCode}
+                          </Link>
+                          <span className="truncate text-sm font-semibold">{hp.projectTitle}</span>
+                          <Badge variant="destructive" className="text-[11px]">
+                            HIGH PRIORITY
+                          </Badge>
+                          <Badge variant="outline" className="text-[11px]">
+                            {hp.daysElapsed === 0
+                              ? "Escalated today"
+                              : hp.daysElapsed === 1
+                                ? "1 day passed"
+                                : `${hp.daysElapsed} days passed`}
+                          </Badge>
+                          {hp.currentUserPendingAck ? (
+                            <Badge className="bg-amber-600 text-[11px] text-white">
+                              Needs Your Ack
+                            </Badge>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-foreground">
+                          <span className="font-medium text-muted-foreground">Reason:</span>{" "}
+                          {hp.reason}
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                          <span>
+                            {hp.clientName} · Escalated by {hp.escalatedByName} (
+                            {formatDateTime(hp.escalatedAt)})
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Dev Ack: {hp.acknowledgedCount}/{hp.requiredDeveloperCount}
+                          </span>
+                          {hp.developers.map((dev) => (
+                            <Badge
+                              key={dev.employeeId}
+                              variant={dev.acknowledged ? "secondary" : "outline"}
+                              className="text-[10px]"
+                            >
+                              {dev.name}: {dev.acknowledged ? "Acknowledged" : "Pending"}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="shrink-0">
+                        <Button size="sm" variant="outline" render={<Link href={`/projects/${hp.projectId}`} />}>
+                          Open Project
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          {data.kpis.overdueMilestones > 0 || data.kpis.overdueTasks > 0 ? (
+            <Card className="border-red-500/40 bg-red-500/5">
+              <CardHeader className="pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertCircleIcon className="size-4 text-red-600 dark:text-red-400" />
+                    <div>
+                      <CardTitle className="text-base">Overdue Timeline Alerts</CardTitle>
+                      <CardDescription>
+                        Milestones and tasks that crossed their scheduled deadline. Daily reminder
+                        notifications are sent to assigned developers and the Project Manager until
+                        completed.
+                      </CardDescription>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant="destructive">
+                      {data.kpis.overdueMilestones} Overdue Milestone(s)
+                    </Badge>
+                    <Badge variant="destructive">
+                      {data.kpis.overdueTasks} Overdue Task(s)
+                    </Badge>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Overdue Milestones
+                  </p>
+                  {data.milestonesSummary.filter((m) => m.isOverdue).length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No overdue milestones.</p>
+                  ) : (
+                    data.milestonesSummary
+                      .filter((m) => m.isOverdue)
+                      .map((ms) => (
+                        <Link
+                          key={ms.id}
+                          href={`/milestones/${ms.id}`}
+                          className="flex items-center justify-between gap-2 rounded-md border bg-background p-2.5 hover:bg-muted/40"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-xs font-semibold">{ms.title}</span>
+                              <Badge variant="destructive" className="text-[10px]">
+                                {ms.daysOverdue === 1
+                                  ? "1 day overdue"
+                                  : `${ms.daysOverdue} days overdue`}
+                              </Badge>
+                            </div>
+                            <p className="text-[11px] text-muted-foreground">
+                              {ms.projectCode} · Due {formatDate(ms.deadline)} · {ms.progressPercent}%
+                            </p>
+                          </div>
+                          <StatusBadge status={ms.status} />
+                        </Link>
+                      ))
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Overdue Tasks
+                  </p>
+                  {data.upcomingDeadlines.filter((t) => t.isOverdue).length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No overdue tasks.</p>
+                  ) : (
+                    data.upcomingDeadlines
+                      .filter((t) => t.isOverdue)
+                      .map((task) => (
+                        <Link
+                          key={task.id}
+                          href={`/tasks/${task.id}`}
+                          className="flex items-center justify-between gap-2 rounded-md border bg-background p-2.5 hover:bg-muted/40"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono text-[11px] font-semibold text-primary">
+                                {task.taskCode}
+                              </span>
+                              <Badge variant="destructive" className="text-[10px]">
+                                {task.daysOverdue === 1
+                                  ? "1 day overdue"
+                                  : `${task.daysOverdue} days overdue`}
+                              </Badge>
+                            </div>
+                            <p className="truncate text-xs font-medium">{task.title}</p>
+                            <p className="text-[11px] text-muted-foreground">
+                              {task.projectCode} · Due {formatDate(task.deadline)}
+                            </p>
+                          </div>
+                          <StatusBadge status={task.statusCode} />
+                        </Link>
+                      ))
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+          ) : null}
+
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
             <div className="space-y-6 xl:col-span-8">
               <Card>
@@ -305,11 +511,14 @@ export default function DashboardPage() {
                           >
                             {ms.title}
                           </Link>
-                          <StatusBadge status={ms.status} />
+                          <StatusBadge status={ms.isOverdue ? "Overdue" : ms.status} />
                         </div>
                         <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                           <span>{ms.projectCode}</span>
-                          <span>Due {formatDate(ms.deadline)}</span>
+                          <span>
+                            Due {formatDate(ms.deadline)}
+                            {ms.isOverdue ? ` (${ms.daysOverdue}d overdue)` : ""}
+                          </span>
                         </div>
                         <ProgressIndicator value={ms.progressPercent} showPercent={false} />
                       </div>
@@ -344,6 +553,11 @@ export default function DashboardPage() {
                             {task.taskCode}
                           </span>
                           <StatusBadge status={task.isOverdue ? "Overdue" : task.statusCode} />
+                          {task.isOverdue ? (
+                            <span className="text-[10px] font-semibold text-red-600 dark:text-red-400">
+                              {task.daysOverdue}d overdue
+                            </span>
+                          ) : null}
                         </div>
                         <p className="mt-0.5 truncate text-xs font-medium">{task.title}</p>
                         <p className="text-[11px] text-muted-foreground">{task.projectCode}</p>

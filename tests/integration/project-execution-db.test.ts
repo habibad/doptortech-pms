@@ -43,6 +43,8 @@ const TEST_DOMAIN = "stage24b-execution-db.doptortech.local";
 
 describe("Stage 2.4B PostgreSQL Project Launch, Assignment & Execution Integration", () => {
   let prisma: PrismaClient;
+  const originalSmtpHost = process.env.SMTP_HOST;
+  const originalSmtpFrom = process.env.SMTP_FROM;
   const createdUserIds: string[] = [];
   const createdClientIds: string[] = [];
   const createdQueryIds: string[] = [];
@@ -230,11 +232,17 @@ describe("Stage 2.4B PostgreSQL Project Launch, Assignment & Execution Integrati
   }
 
   beforeAll(async () => {
+    delete process.env.SMTP_HOST;
+    delete process.env.SMTP_FROM;
     prisma = createPrismaClient(requireDatabaseUrl());
     await cleanupExecutionTestData([], [], [], []);
   });
 
   afterAll(async () => {
+    if (originalSmtpHost === undefined) delete process.env.SMTP_HOST;
+    else process.env.SMTP_HOST = originalSmtpHost;
+    if (originalSmtpFrom === undefined) delete process.env.SMTP_FROM;
+    else process.env.SMTP_FROM = originalSmtpFrom;
     await cleanupExecutionTestData(
       createdProjectIds,
       createdClientIds,

@@ -1,6 +1,10 @@
 import "server-only";
 import { NotFoundError } from "@/lib/errors";
 import { getReportingEnv } from "@/lib/env.server";
+import {
+  maybeScanHighPriorityReminders,
+  maybeScanTimelineReminders,
+} from "@/modules/notifications/services/notification-dispatcher.service";
 import { parseOrThrow } from "@/lib/validations";
 import {
   findKpiFormulaVersions,
@@ -1762,8 +1766,12 @@ export async function getAgencyDashboardSummary(
   db: DbClientLike,
   ctx: ServiceContext,
 ): Promise<AgencyDashboardDto> {
+  await Promise.all([maybeScanHighPriorityReminders(db), maybeScanTimelineReminders(db)]);
   const env = getReportingEnv();
   const now = new Date();
+  const todayStartUtc = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()),
+  );
 
   const canViewAllProjects = hasAnyPermission(ctx.actor, [
     PERMISSION_CODES.PROJECTS_READ_ALL,
@@ -1818,6 +1826,7 @@ export async function getAgencyDashboardSummary(
     activeQueriesCount,
     handovers,
     updates,
+    activeHighPriorityCases,
   ] = await Promise.all([
     db.project.findMany({
       where: projectScopeWhere,
@@ -1865,9 +1874,13 @@ export async function getAgencyDashboardSummary(
       },
     }),
     db.milestone.findMany({
-      where: canViewAllProjects ? undefined : { project: projectScopeWhere },
+      where: {
+        ...(canViewAllProjects ? {} : { project: projectScopeWhere }),
+        status: { in: ["PLANNED", "IN_PROGRESS", "DELAYED"] },
+        project: { status: { notIn: ["DELIVERED", "CANCELLED"] } },
+      },
       orderBy: [{ deadline: "asc" }],
-      take: 5,
+      take: 8,
       select: {
         id: true,
         projectId: true,
@@ -1939,6 +1952,52 @@ export async function getAgencyDashboardSummary(
         author: { select: { user: { select: { name: true } } } },
       },
     }),
+    db.projectHighPriorityCase.findMany({
+      where: {
+        status: "ACTIVE",
+        project: {
+          ...projectScopeWhere,
+          status: { notIn: ["DELIVERED", "CANCELLED"] },
+        },
+      },
+      orderBy: [{ escalatedAt: "asc" }],
+      take: 25,
+      select: {
+        id: true,
+        projectId: true,
+        reason: true,
+        escalatedAt: true,
+        escalatedBy: {
+          select: { user: { select: { name: true } } },
+        },
+        acknowledgements: {
+          select: { employeeId: true },
+        },
+        project: {
+          select: {
+            projectCode: true,
+            title: true,
+            client: { select: { companyName: true } },
+            assignments: {
+              where: {
+                endedAt: null,
+                assignmentRole: {
+                  in: ["PRIMARY_DEVELOPER", "SECONDARY_DEVELOPER", "ADDITIONAL_DEVELOPER"],
+                },
+              },
+              select: {
+                employee: {
+                  select: {
+                    id: true,
+                    user: { select: { name: true } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    }),
   ]);
 
   const statusLookup = new Map(taskStatuses.map((s) => [s.id, s]));
@@ -1957,7 +2016,12 @@ export async function getAgencyDashboardSummary(
       pendingTasks += grp._count.id;
     }
   }
-  const overdueTasks = upcomingTasks.filter((t) => t.deadline.getTime() < now.getTime()).length;
+  const overdueTasks = upcomingTasks.filter(
+    (t) => t.deadline.getTime() < todayStartUtc.getTime(),
+  ).length;
+  const overdueMilestones = milestones.filter(
+    (m) => m.deadline.getTime() < todayStartUtc.getTime(),
+  ).length;
 
   return {
     generatedAt: now.toISOString(),
@@ -1978,6 +2042,7 @@ export async function getAgencyDashboardSummary(
       projectsOnHold,
       pendingTasks,
       overdueTasks,
+      overdueMilestones,
       activeClientQueries: activeQueriesCount,
     },
     taskStatusDistribution: taskStatuses.map((st) => ({
@@ -2020,6 +2085,10 @@ export async function getAgencyDashboardSummary(
         0,
       );
       const progressPercent = totalWeight > 0 ? round2(weightedSum / totalWeight) : 0;
+      const daysOverdue = Math.max(
+        0,
+        Math.floor((todayStartUtc.getTime() - m.deadline.getTime()) / 86_400_000),
+      );
       return {
         id: m.id,
         projectId: m.projectId,
@@ -2028,18 +2097,27 @@ export async function getAgencyDashboardSummary(
         status: m.status,
         progressPercent,
         deadline: m.deadline.toISOString().slice(0, 10),
+        isOverdue: daysOverdue >= 1,
+        daysOverdue,
       };
     }),
-    upcomingDeadlines: upcomingTasks.map((t) => ({
-      id: t.id,
-      taskCode: t.taskCode,
-      projectId: t.projectId,
-      projectCode: t.project.projectCode,
-      title: t.title,
-      statusCode: t.status.code,
-      deadline: t.deadline.toISOString().slice(0, 10),
-      isOverdue: t.deadline.getTime() < now.getTime(),
-    })),
+    upcomingDeadlines: upcomingTasks.map((t) => {
+      const daysOverdue = Math.max(
+        0,
+        Math.floor((todayStartUtc.getTime() - t.deadline.getTime()) / 86_400_000),
+      );
+      return {
+        id: t.id,
+        taskCode: t.taskCode,
+        projectId: t.projectId,
+        projectCode: t.project.projectCode,
+        title: t.title,
+        statusCode: t.status.code,
+        deadline: t.deadline.toISOString().slice(0, 10),
+        isOverdue: daysOverdue >= 1,
+        daysOverdue,
+      };
+    }),
     recentHandovers: handovers.map((h) => ({
       id: h.id,
       handoverCode: h.handoverCode,
@@ -2058,5 +2136,34 @@ export async function getAgencyDashboardSummary(
       authorName: u.author.user.name,
       createdAt: u.createdAt.toISOString(),
     })),
+    highPriorityProjects: activeHighPriorityCases.map((hp) => {
+      const ackIds = new Set(hp.acknowledgements.map((a) => a.employeeId));
+      const developers = hp.project.assignments.map((a) => ({
+        employeeId: a.employee.id,
+        name: a.employee.user.name,
+        acknowledged: ackIds.has(a.employee.id),
+      }));
+      const acknowledgedCount = developers.filter((d) => d.acknowledged).length;
+      const currentUserPendingAck = Boolean(
+        ctx.actor.employeeId &&
+          developers.some((d) => d.employeeId === ctx.actor.employeeId && !d.acknowledged),
+      );
+      const daysElapsed = Math.max(0, Math.floor((now.getTime() - hp.escalatedAt.getTime()) / 86_400_000));
+      return {
+        escalationId: hp.id,
+        projectId: hp.projectId,
+        projectCode: hp.project.projectCode,
+        projectTitle: hp.project.title,
+        clientName: hp.project.client.companyName,
+        reason: hp.reason,
+        escalatedByName: hp.escalatedBy.user.name,
+        escalatedAt: hp.escalatedAt.toISOString(),
+        daysElapsed,
+        acknowledgedCount,
+        requiredDeveloperCount: developers.length,
+        currentUserPendingAck,
+        developers,
+      };
+    }),
   };
 }

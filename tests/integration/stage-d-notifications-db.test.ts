@@ -236,6 +236,9 @@ describe("Stage 2.4D Notifications Integration, Reliability & Security", () => {
       await prisma.scopeChangeRequest.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.projectActivity.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.projectStatusHistory.deleteMany({ where: { projectId: { in: allProjectIds } } });
+      await prisma.projectHighPriorityCase.deleteMany({
+        where: { projectId: { in: allProjectIds } },
+      });
       await prisma.projectPriorityHistory.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.projectDeadlineHistory.deleteMany({ where: { projectId: { in: allProjectIds } } });
       await prisma.projectAssignment.deleteMany({ where: { projectId: { in: allProjectIds } } });
@@ -933,6 +936,7 @@ describe("Stage 2.4D Notifications Integration, Reliability & Security", () => {
     // 1. PM changes Project Priority to HIGH -> Admin, SM, SalesA, Dev1 & Dev2 all notified (PM actor excluded)
     await updateProjectDetails(prisma, createServiceContext(pm.auth!), project.id, {
       priority: "HIGH",
+      reason: "Urgent client production launch escalation.",
     });
 
     const adminAfterPriority = await listMyNotifications(prisma, createServiceContext(admin.auth!), {});

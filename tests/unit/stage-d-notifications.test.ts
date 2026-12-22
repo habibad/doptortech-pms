@@ -129,5 +129,23 @@ describe("Stage D Notification Unit Tests", () => {
 
     expect(retryDeliverySchema.safeParse({ deliveryId: randomUUID() }).success).toBe(true);
     expect(retryDeliverySchema.safeParse({ processPending: true }).success).toBe(true);
+
+    expect(formatNotificationEventLabel("TASK_OVERDUE")).toBe("Task Deadline Overdue");
+    expect(formatNotificationEventLabel("MILESTONE_DEADLINE_APPROACHING")).toBe(
+      "Milestone Deadline Approaching",
+    );
+    expect(formatNotificationEventLabel("MILESTONE_OVERDUE")).toBe("Milestone Timeline Overdue");
+    expect(
+      evaluateNotificationPreference("TASK_OVERDUE", {
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        inAppEnabled: false,
+      }),
+    ).toEqual({ allowInApp: true, allowEmail: true });
+    expect(
+      evaluateNotificationPreference("MILESTONE_OVERDUE", {
+        ...DEFAULT_NOTIFICATION_PREFERENCES,
+        tasksDeliverablesEnabled: false,
+      }),
+    ).toEqual({ allowInApp: true, allowEmail: false });
   });
 });

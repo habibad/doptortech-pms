@@ -520,6 +520,11 @@ export async function cleanupE2EFixtureByClientPrefix(companyPrefix: string): Pr
       await client.query("DELETE FROM scope_change_requests WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_activities WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_status_history WHERE project_id = ANY($1::uuid[])", [projectIds]);
+      await client.query(
+        "DELETE FROM project_high_priority_acknowledgements WHERE escalation_id IN (SELECT id FROM project_high_priority_cases WHERE project_id = ANY($1::uuid[]))",
+        [projectIds],
+      );
+      await client.query("DELETE FROM project_high_priority_cases WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_priority_history WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_deadline_history WHERE project_id = ANY($1::uuid[])", [projectIds]);
       await client.query("DELETE FROM project_assignments WHERE project_id = ANY($1::uuid[])", [projectIds]);

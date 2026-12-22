@@ -524,21 +524,31 @@ export async function retryEmailDelivery(
   return processEmailDeliveriesByIds(db, [deliveryId]);
 }
 
-/**
- * Scans active non-completed tasks whose deadline falls within `hoursAhead` (default 48h)
- * and emits idempotent `TASK_DEADLINE_APPROACHING` notifications to assigned Developers and PM.
- */
-export async function scanUpcomingTaskDeadlines(
+function utcStartOfDay(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+async function buildTaskTimelineEvents(
   db: PrismaClient,
-  options: { hoursAhead?: number } = {},
-): Promise<{ tasksChecked: number; notificationsCreated: number; emailQueued: number }> {
-  const hoursAhead = Math.min(168, Math.max(1, options.hoursAhead ?? 48));
-  const now = new Date();
-  const cutoff = new Date(now.getTime() + hoursAhead * 3_600_000);
+  params: {
+    todayStartUtc: Date;
+    cutoff: Date;
+    includeApproaching: boolean;
+    includeOverdue: boolean;
+    projectId?: string;
+  },
+): Promise<{ tasksChecked: number; events: NotificationDispatchEvent[] }> {
+  const deadlineFilter =
+    params.includeApproaching && params.includeOverdue
+      ? { lte: params.cutoff }
+      : params.includeApproaching
+        ? { gte: params.todayStartUtc, lte: params.cutoff }
+        : { lt: params.todayStartUtc };
 
   const tasks = await db.task.findMany({
     where: {
-      deadline: { gte: now, lte: cutoff },
+      deadline: deadlineFilter,
+      ...(params.projectId ? { projectId: params.projectId } : {}),
       status: { code: { not: "APPROVED_COMPLETED" } },
       project: { status: { notIn: ["DELIVERED", "CANCELLED"] } },
     },
@@ -554,53 +564,479 @@ export async function scanUpcomingTaskDeadlines(
           assignments: {
             where: {
               endedAt: null,
-              assignmentRole: "PROJECT_MANAGER",
+              assignmentRole: {
+                in: [
+                  "PROJECT_MANAGER",
+                  "PRIMARY_DEVELOPER",
+                  "SECONDARY_DEVELOPER",
+                  "ADDITIONAL_DEVELOPER",
+                ],
+              },
               employee: { isActive: true, user: { isActive: true } },
             },
-            select: { employee: { select: { userId: true } } },
+            select: {
+              assignmentRole: true,
+              employee: { select: { userId: true } },
+            },
           },
         },
       },
       assignments: {
-        where: { employee: { isActive: true, user: { isActive: true } } },
+        where: { endedAt: null, employee: { isActive: true, user: { isActive: true } } },
         select: { employee: { select: { userId: true } } },
       },
     },
   });
 
-  if (tasks.length === 0) {
-    return { tasksChecked: 0, notificationsCreated: 0, emailQueued: 0 };
-  }
-
   const events: NotificationDispatchEvent[] = [];
   for (const task of tasks) {
     const deadlineDate = task.deadline.toISOString().slice(0, 10);
-    const recipients = [
-      ...task.assignments.map((a) => a.employee.userId),
-      ...task.project.assignments.map((p) => p.employee.userId),
-    ];
+    const taskDevs = task.assignments.map((a) => a.employee.userId);
+    const projectDevs = task.project.assignments
+      .filter((a) => a.assignmentRole !== "PROJECT_MANAGER")
+      .map((a) => a.employee.userId);
+    const projectManagers = task.project.assignments
+      .filter((a) => a.assignmentRole === "PROJECT_MANAGER")
+      .map((a) => a.employee.userId);
+
+    const devRecipients = taskDevs.length > 0 ? taskDevs : projectDevs;
+    const recipients = Array.from(new Set([...devRecipients, ...projectManagers]));
     if (recipients.length === 0) continue;
 
-    events.push({
-      recipientUserIds: recipients,
-      excludeActor: false,
-      projectId: task.projectId,
-      eventType: "TASK_DEADLINE_APPROACHING",
-      title: `Deadline Approaching: ${task.taskCode}`,
-      message: `Task ${task.taskCode} (${task.title}) on ${task.project.projectCode} is due on ${deadlineDate}.`,
-      entityType: "TASK",
-      entityId: task.id,
-      actionUrl: `/tasks/${task.id}`,
-      dedupeKey: `due-${deadlineDate}`,
-    });
+    const daysOverdue = Math.floor(
+      (params.todayStartUtc.getTime() - task.deadline.getTime()) / 86_400_000,
+    );
+
+    if (daysOverdue >= 1 && params.includeOverdue) {
+      const dayLabel = daysOverdue === 1 ? "1 day overdue" : `${daysOverdue} days overdue`;
+      events.push({
+        recipientUserIds: recipients,
+        excludeActor: false,
+        projectId: task.projectId,
+        eventType: "TASK_OVERDUE",
+        title: `Task Overdue (${dayLabel}): ${task.taskCode}`,
+        message: `${dayLabel}: Task ${task.taskCode} (${task.title}) on ${task.project.projectCode} passed its deadline (${deadlineDate}). Kindly update progress or complete it ASAP.`,
+        emailSummary: `${dayLabel}: Task ${task.taskCode} (${task.title}) on project ${task.project.projectCode} passed its due date ${deadlineDate} and is still not completed.`,
+        entityType: "TASK",
+        entityId: task.id,
+        actionUrl: `/tasks/${task.id}`,
+        dedupeKey: `overdue-${deadlineDate}-d${daysOverdue}`,
+      });
+    } else if (daysOverdue < 1 && params.includeApproaching) {
+      events.push({
+        recipientUserIds: recipients,
+        excludeActor: false,
+        projectId: task.projectId,
+        eventType: "TASK_DEADLINE_APPROACHING",
+        title: `Deadline Approaching: ${task.taskCode}`,
+        message: `Task ${task.taskCode} (${task.title}) on ${task.project.projectCode} is due on ${deadlineDate}.`,
+        entityType: "TASK",
+        entityId: task.id,
+        actionUrl: `/tasks/${task.id}`,
+        dedupeKey: `due-${deadlineDate}`,
+      });
+    }
+  }
+
+  return { tasksChecked: tasks.length, events };
+}
+
+async function buildMilestoneTimelineEvents(
+  db: PrismaClient,
+  params: {
+    todayStartUtc: Date;
+    cutoff: Date;
+    projectId?: string;
+  },
+): Promise<{ milestonesChecked: number; events: NotificationDispatchEvent[] }> {
+  const milestones = await db.milestone.findMany({
+    where: {
+      deadline: { lte: params.cutoff },
+      ...(params.projectId ? { projectId: params.projectId } : {}),
+      status: { in: ["PLANNED", "IN_PROGRESS", "DELAYED"] },
+      project: { status: { notIn: ["DELIVERED", "CANCELLED"] } },
+    },
+    select: {
+      id: true,
+      title: true,
+      deadline: true,
+      projectId: true,
+      project: {
+        select: {
+          projectCode: true,
+          title: true,
+          assignments: {
+            where: {
+              endedAt: null,
+              assignmentRole: {
+                in: [
+                  "PROJECT_MANAGER",
+                  "PRIMARY_DEVELOPER",
+                  "SECONDARY_DEVELOPER",
+                  "ADDITIONAL_DEVELOPER",
+                ],
+              },
+              employee: { isActive: true, user: { isActive: true } },
+            },
+            select: {
+              employee: { select: { userId: true } },
+            },
+          },
+        },
+      },
+      tasks: {
+        where: {
+          status: { code: { not: "APPROVED_COMPLETED" } },
+        },
+        select: {
+          assignments: {
+            where: { endedAt: null, employee: { isActive: true, user: { isActive: true } } },
+            select: { employee: { select: { userId: true } } },
+          },
+        },
+      },
+    },
+  });
+
+  const events: NotificationDispatchEvent[] = [];
+  for (const ms of milestones) {
+    const deadlineDate = ms.deadline.toISOString().slice(0, 10);
+    const recipients = Array.from(
+      new Set([
+        ...ms.project.assignments.map((a) => a.employee.userId),
+        ...ms.tasks.flatMap((t) => t.assignments.map((a) => a.employee.userId)),
+      ]),
+    );
+    if (recipients.length === 0) continue;
+
+    const daysOverdue = Math.floor(
+      (params.todayStartUtc.getTime() - ms.deadline.getTime()) / 86_400_000,
+    );
+
+    if (daysOverdue >= 1) {
+      const dayLabel = daysOverdue === 1 ? "1 day overdue" : `${daysOverdue} days overdue`;
+      events.push({
+        recipientUserIds: recipients,
+        excludeActor: false,
+        projectId: ms.projectId,
+        eventType: "MILESTONE_OVERDUE",
+        title: `Milestone Overdue (${dayLabel}): ${ms.title}`,
+        message: `${dayLabel}: Milestone "${ms.title}" on ${ms.project.projectCode} (${ms.project.title}) passed its timeline (${deadlineDate}). Kindly review tasks and resolve delays ASAP.`,
+        emailSummary: `${dayLabel}: Milestone "${ms.title}" on project ${ms.project.projectCode} passed its target deadline ${deadlineDate} without completion.`,
+        entityType: "MILESTONE",
+        entityId: ms.id,
+        actionUrl: `/milestones/${ms.id}`,
+        dedupeKey: `ms-overdue-${deadlineDate}-d${daysOverdue}`,
+      });
+    } else {
+      events.push({
+        recipientUserIds: recipients,
+        excludeActor: false,
+        projectId: ms.projectId,
+        eventType: "MILESTONE_DEADLINE_APPROACHING",
+        title: `Milestone Deadline Approaching: ${ms.title}`,
+        message: `Milestone "${ms.title}" on ${ms.project.projectCode} (${ms.project.title}) is due on ${deadlineDate}.`,
+        entityType: "MILESTONE",
+        entityId: ms.id,
+        actionUrl: `/milestones/${ms.id}`,
+        dedupeKey: `ms-due-${deadlineDate}`,
+      });
+    }
+  }
+
+  return { milestonesChecked: milestones.length, events };
+}
+
+/**
+ * Scans active non-completed tasks whose deadline falls within `hoursAhead` (default 48h)
+ * and emits idempotent `TASK_DEADLINE_APPROACHING` notifications to assigned Developers and PM.
+ */
+export async function scanUpcomingTaskDeadlines(
+  db: PrismaClient,
+  options: { hoursAhead?: number; now?: Date; projectId?: string } = {},
+): Promise<{ tasksChecked: number; notificationsCreated: number; emailQueued: number }> {
+  const hoursAhead = Math.min(168, Math.max(1, options.hoursAhead ?? 48));
+  const now = options.now ?? new Date();
+  const todayStartUtc = utcStartOfDay(now);
+  const cutoff = new Date(now.getTime() + hoursAhead * 3_600_000);
+
+  const { tasksChecked, events } = await buildTaskTimelineEvents(db, {
+    todayStartUtc,
+    cutoff,
+    includeApproaching: true,
+    includeOverdue: false,
+    projectId: options.projectId,
+  });
+
+  if (events.length === 0) {
+    return { tasksChecked, notificationsCreated: 0, emailQueued: 0 };
   }
 
   const emitted = await runInTransaction(db, (tx) => emitNotificationEvents(tx, events));
   await dispatchQueuedEmailsSafely(db, emitted.emailDeliveryIds);
 
   return {
-    tasksChecked: tasks.length,
+    tasksChecked,
     notificationsCreated: emitted.notificationIds.length,
     emailQueued: emitted.emailDeliveryIds.length,
   };
+}
+
+/**
+ * Scans active tasks and milestones for approaching deadlines (within `hoursAhead`, default 48h)
+ * AND crossed/overdue timelines (`daysOverdue >= 1`), notifying assigned Developers and PM daily
+ * with deterministic per-day idempotency keys.
+ */
+export async function scanTimelineDeadlineReminders(
+  db: PrismaClient,
+  options: { hoursAhead?: number; now?: Date; projectId?: string } = {},
+): Promise<{
+  tasksChecked: number;
+  milestonesChecked: number;
+  notificationsCreated: number;
+  emailQueued: number;
+}> {
+  const hoursAhead = Math.min(168, Math.max(1, options.hoursAhead ?? 48));
+  const now = options.now ?? new Date();
+  const todayStartUtc = utcStartOfDay(now);
+  const cutoff = new Date(now.getTime() + hoursAhead * 3_600_000);
+
+  const [taskRes, milestoneRes] = await Promise.all([
+    buildTaskTimelineEvents(db, {
+      todayStartUtc,
+      cutoff,
+      includeApproaching: true,
+      includeOverdue: true,
+      projectId: options.projectId,
+    }),
+    buildMilestoneTimelineEvents(db, {
+      todayStartUtc,
+      cutoff,
+      projectId: options.projectId,
+    }),
+  ]);
+
+  const events = [...taskRes.events, ...milestoneRes.events];
+  if (events.length === 0) {
+    return {
+      tasksChecked: taskRes.tasksChecked,
+      milestonesChecked: milestoneRes.milestonesChecked,
+      notificationsCreated: 0,
+      emailQueued: 0,
+    };
+  }
+
+  const emitted = await runInTransaction(db, (tx) => emitNotificationEvents(tx, events));
+  await dispatchQueuedEmailsSafely(db, emitted.emailDeliveryIds);
+
+  return {
+    tasksChecked: taskRes.tasksChecked,
+    milestonesChecked: milestoneRes.milestonesChecked,
+    notificationsCreated: emitted.notificationIds.length,
+    emailQueued: emitted.emailDeliveryIds.length,
+  };
+}
+
+const HIGH_PRIORITY_SCAN_COOLDOWN_MS = 60_000;
+const globalForHighPriorityScan = globalThis as unknown as {
+  lastHighPriorityReminderScanAt?: number;
+  highPriorityReminderScanInFlight?: Promise<void>;
+};
+
+/**
+ * Scans active unresolved High Priority project cases and sends daily reminder notifications
+ * (`1 day pass`, `2 days pass`, ...) to active assigned Developers until resolved.
+ */
+export async function scanHighPriorityEscalationReminders(
+  db: PrismaClient,
+  options: { now?: Date; projectId?: string } = {},
+): Promise<{ casesChecked: number; notificationsCreated: number; emailQueued: number }> {
+  const now = options.now ?? new Date();
+
+  const activeCases = await db.projectHighPriorityCase.findMany({
+    where: {
+      status: "ACTIVE",
+      ...(options.projectId ? { projectId: options.projectId } : {}),
+      project: { status: { notIn: ["DELIVERED", "CANCELLED"] } },
+    },
+    select: {
+      id: true,
+      projectId: true,
+      escalatedAt: true,
+      lastReminderDaySent: true,
+      reason: true,
+      project: {
+        select: {
+          projectCode: true,
+          title: true,
+          assignments: {
+            where: {
+              endedAt: null,
+              assignmentRole: {
+                in: ["PRIMARY_DEVELOPER", "SECONDARY_DEVELOPER", "ADDITIONAL_DEVELOPER"],
+              },
+              employee: { isActive: true, user: { isActive: true } },
+            },
+            select: {
+              employee: { select: { userId: true } },
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (activeCases.length === 0) {
+    return { casesChecked: 0, notificationsCreated: 0, emailQueued: 0 };
+  }
+
+  const dueReminders: Array<{
+    escalationId: string;
+    daysElapsed: number;
+    event: NotificationDispatchEvent;
+  }> = [];
+
+  for (const hp of activeCases) {
+    const daysElapsed = Math.floor((now.getTime() - hp.escalatedAt.getTime()) / 86_400_000);
+    if (daysElapsed < 1 || daysElapsed <= hp.lastReminderDaySent) {
+      continue;
+    }
+
+    const devUserIds = Array.from(new Set(hp.project.assignments.map((a) => a.employee.userId)));
+    if (devUserIds.length === 0) {
+      continue;
+    }
+
+    const dayLabel = daysElapsed === 1 ? "1 day pass" : `${daysElapsed} days pass`;
+    dueReminders.push({
+      escalationId: hp.id,
+      daysElapsed,
+      event: {
+        recipientUserIds: devUserIds,
+        excludeActor: false,
+        projectId: hp.projectId,
+        eventType: "HIGH_PRIORITY_REMINDER",
+        title: `${dayLabel}: ${hp.project.title} High Priority`,
+        message: `${dayLabel}: ${hp.project.title} (${hp.project.projectCode}) high priority is not resolved yet. Kindly solve this issue ASAP.`,
+        emailSummary: `${dayLabel}: ${hp.project.title} (${hp.project.projectCode}) high priority escalation is still unresolved (Reason: ${hp.reason}). Kindly solve this issue ASAP.`,
+        entityType: "PROJECT_HIGH_PRIORITY_CASE",
+        entityId: hp.id,
+        actionUrl: `/projects/${hp.projectId}`,
+        dedupeKey: `hp-${hp.id}-day-${daysElapsed}`,
+      },
+    });
+  }
+
+  if (dueReminders.length === 0) {
+    return { casesChecked: activeCases.length, notificationsCreated: 0, emailQueued: 0 };
+  }
+
+  const emitted = await runInTransaction(db, async (tx) => {
+    const res = await emitNotificationEvents(
+      tx,
+      dueReminders.map((r) => r.event),
+    );
+    for (const r of dueReminders) {
+      await tx.projectHighPriorityCase.updateMany({
+        where: {
+          id: r.escalationId,
+          status: "ACTIVE",
+          lastReminderDaySent: { lt: r.daysElapsed },
+        },
+        data: {
+          lastReminderDaySent: r.daysElapsed,
+          lastReminderSentAt: now,
+        },
+      });
+    }
+    return res;
+  });
+
+  await dispatchQueuedEmailsSafely(db, emitted.emailDeliveryIds);
+
+  return {
+    casesChecked: activeCases.length,
+    notificationsCreated: emitted.notificationIds.length,
+    emailQueued: emitted.emailDeliveryIds.length,
+  };
+}
+
+/**
+ * Throttled runtime scan hook (60s cooldown) so daily High Priority reminders fire automatically
+ * during normal application traffic even when an external cron scheduler is not active.
+ */
+const TIMELINE_SCAN_COOLDOWN_MS = 60_000;
+const globalForTimelineScan = globalThis as unknown as {
+  lastTimelineReminderScanAt?: number;
+  timelineReminderScanInFlight?: Promise<void>;
+};
+
+export async function maybeScanHighPriorityReminders(db: DbClientLike): Promise<void> {
+  if (process.env.NODE_ENV === "test") {
+    return;
+  }
+  if (!("$transaction" in db) || typeof db.$transaction !== "function") {
+    return;
+  }
+  const nowMs = Date.now();
+  if (
+    globalForHighPriorityScan.lastHighPriorityReminderScanAt &&
+    nowMs - globalForHighPriorityScan.lastHighPriorityReminderScanAt < HIGH_PRIORITY_SCAN_COOLDOWN_MS
+  ) {
+    return;
+  }
+  if (globalForHighPriorityScan.highPriorityReminderScanInFlight) {
+    return;
+  }
+
+  globalForHighPriorityScan.lastHighPriorityReminderScanAt = nowMs;
+  globalForHighPriorityScan.highPriorityReminderScanInFlight = scanHighPriorityEscalationReminders(
+    db as PrismaClient,
+  )
+    .then(() => undefined)
+    .catch((error) => {
+      console.error("[notifications] Auto High Priority reminder scan error:", error);
+    })
+    .finally(() => {
+      globalForHighPriorityScan.highPriorityReminderScanInFlight = undefined;
+    });
+
+  await globalForHighPriorityScan.highPriorityReminderScanInFlight;
+}
+
+/**
+ * Throttled runtime scan hook (60s cooldown) so Task & Milestone approaching and overdue
+ * alerts notify Developers and Project Managers automatically during normal traffic.
+ */
+export async function maybeScanTimelineReminders(db: DbClientLike): Promise<void> {
+  if (process.env.NODE_ENV === "test") {
+    return;
+  }
+  if (!("$transaction" in db) || typeof db.$transaction !== "function") {
+    return;
+  }
+  const nowMs = Date.now();
+  if (
+    globalForTimelineScan.lastTimelineReminderScanAt &&
+    nowMs - globalForTimelineScan.lastTimelineReminderScanAt < TIMELINE_SCAN_COOLDOWN_MS
+  ) {
+    return;
+  }
+  if (globalForTimelineScan.timelineReminderScanInFlight) {
+    return;
+  }
+
+  globalForTimelineScan.lastTimelineReminderScanAt = nowMs;
+  globalForTimelineScan.timelineReminderScanInFlight = scanTimelineDeadlineReminders(
+    db as PrismaClient,
+  )
+    .then(() => undefined)
+    .catch((error) => {
+      console.error("[notifications] Auto Timeline reminder scan error:", error);
+    })
+    .finally(() => {
+      globalForTimelineScan.timelineReminderScanInFlight = undefined;
+    });
+
+  await globalForTimelineScan.timelineReminderScanInFlight;
 }

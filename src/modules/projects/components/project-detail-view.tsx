@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangleIcon,
   ArrowLeftIcon,
   CheckCircle2Icon,
   Edit3Icon,
@@ -69,8 +70,19 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
   const [editTitle, setEditTitle] = useState("");
   const [editDesc, setEditDesc] = useState("");
   const [editPriority, setEditPriority] = useState<PriorityLevel>("MEDIUM");
+  const [editPriorityReason, setEditPriorityReason] = useState("");
   const [editStatus, setEditStatus] = useState<ProjectStatus>("LAUNCHED");
   const [editDeadline, setEditDeadline] = useState("");
+
+  // High Priority Escalation / Acknowledgement / Resolution modals
+  const [escalateOpen, setEscalateOpen] = useState(false);
+  const [escalateReason, setEscalateReason] = useState("");
+  const [ackOpen, setAckOpen] = useState(false);
+  const [ackNote, setAckNote] = useState("");
+  const [resolveOpen, setResolveOpen] = useState(false);
+  const [resolveSolverId, setResolveSolverId] = useState("");
+  const [resolveSummary, setResolveSummary] = useState("");
+  const [resolveNextPriority, setResolveNextPriority] = useState<"MEDIUM" | "LOW">("MEDIUM");
 
   // Team assignment modal
   const [assignOpen, setAssignOpen] = useState(false);
@@ -221,6 +233,48 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
 
   const isLocked = project.status === "DELIVERED" || project.status === "CANCELLED";
   const latestBrief = project.salesBriefs[0] ?? null;
+  const activeHighPriority = project.activeHighPriority;
+  const myHighPriorityAck = activeHighPriority?.developerAcknowledgements.find(
+    (d) => d.employeeId === currentEmpId,
+  );
+  const hasSalesOrAdminRole = Boolean(
+    user?.roles.some(
+      (r) => r === "SALES_MEMBER" || r === "SALES_MANAGER" || r === "ADMIN_CEO",
+    ),
+  );
+  const canEscalateHighPriority =
+    !isLocked &&
+    !activeHighPriority &&
+    (isSystemAdmin ||
+      isProjectPm ||
+      isProjectSm ||
+      isProjectSalesMember ||
+      ((Boolean(user?.roles.includes("SALES_MEMBER")) ||
+        Boolean(user?.roles.includes("SALES_MANAGER"))) &&
+        hasPermission(PERMISSION_CODES.PROJECTS_READ_ALL)));
+  const canAcknowledgeHighPriority =
+    !isLocked && Boolean(activeHighPriority) && isProjectDev && !myHighPriorityAck?.acknowledged;
+  const canResolveHighPriority =
+    !isLocked && Boolean(activeHighPriority) && hasSalesOrAdminRole;
+
+  const activeProjectDevelopers = activeAssignments.filter(
+    (a) =>
+      a.assignmentRole === "PRIMARY_DEVELOPER" ||
+      a.assignmentRole === "SECONDARY_DEVELOPER" ||
+      a.assignmentRole === "ADDITIONAL_DEVELOPER",
+  );
+  const solverOptions =
+    activeProjectDevelopers.length > 0
+      ? activeProjectDevelopers.map((a) => ({
+          employeeId: a.employee.id,
+          name: a.employee.name,
+          designation: `${a.employee.designation} (${PROJECT_ASSIGNMENT_ROLE_LABELS[a.assignmentRole]})`,
+        }))
+      : project.candidates.developers.map((d) => ({
+          employeeId: d.employeeId,
+          name: d.name,
+          designation: d.designation,
+        }));
 
   function candidatesForRole(role: ProjectAssignmentRole): AssignableEmployeeOptionDto[] {
     if (!project) return [];
@@ -379,6 +433,14 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
   async function handleSaveProjectSettings(e: React.FormEvent) {
     e.preventDefault();
     if (!project) return;
+    if (
+      editPriority === "HIGH" &&
+      project.priority !== "HIGH" &&
+      editPriorityReason.trim().length < 5
+    ) {
+      setFormError("Please enter a High Priority escalation reason (at least 5 characters).");
+      return;
+    }
     setSubmitting(true);
     setFormError(null);
     try {
@@ -391,6 +453,7 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
           priority: editPriority,
           status: editStatus,
           deadline: editDeadline,
+          ...(editPriorityReason.trim().length > 0 ? { reason: editPriorityReason.trim() } : {}),
         }),
       });
       const payload = (await res.json()) as {
@@ -408,6 +471,106 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
       window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Network error updating project.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleEscalateHighPriority(e: React.FormEvent) {
+    e.preventDefault();
+    if (!project) return;
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/high-priority/escalate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: escalateReason }),
+      });
+      const payload = (await res.json()) as {
+        success: boolean;
+        data?: ProjectDetailDto;
+        error?: { message?: string };
+      };
+      if (!res.ok || !payload.success || !payload.data) {
+        setFormError(payload.error?.message ?? "Failed to escalate project to High Priority.");
+        return;
+      }
+      toast.success("Project escalated to High Priority. Assigned developers have been notified.");
+      setEscalateOpen(false);
+      setEscalateReason("");
+      setProject(payload.data);
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Network error escalating priority.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleAcknowledgeHighPriority(e: React.FormEvent) {
+    e.preventDefault();
+    if (!project) return;
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/high-priority/acknowledge`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ note: ackNote || null }),
+      });
+      const payload = (await res.json()) as {
+        success: boolean;
+        data?: ProjectDetailDto;
+        error?: { message?: string };
+      };
+      if (!res.ok || !payload.success || !payload.data) {
+        setFormError(payload.error?.message ?? "Failed to acknowledge High Priority.");
+        return;
+      }
+      toast.success("High Priority escalation acknowledged.");
+      setAckOpen(false);
+      setAckNote("");
+      setProject(payload.data);
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Network error submitting acknowledgement.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleResolveHighPriority(e: React.FormEvent) {
+    e.preventDefault();
+    if (!project || !resolveSolverId) return;
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const res = await fetch(`/api/projects/${project.id}/high-priority/resolve`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          solvedByDeveloperId: resolveSolverId,
+          resolutionSummary: resolveSummary,
+          postResolutionPriority: resolveNextPriority,
+        }),
+      });
+      const payload = (await res.json()) as {
+        success: boolean;
+        data?: ProjectDetailDto;
+        error?: { message?: string };
+      };
+      if (!res.ok || !payload.success || !payload.data) {
+        setFormError(payload.error?.message ?? "Failed to resolve High Priority.");
+        return;
+      }
+      toast.success("High Priority resolved and removed from active dashboard alerts.");
+      setResolveOpen(false);
+      setResolveSummary("");
+      setProject(payload.data);
+      window.dispatchEvent(new CustomEvent("doptortech:notifications-changed"));
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Network error resolving High Priority.");
     } finally {
       setSubmitting(false);
     }
@@ -506,6 +669,53 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
         }
         actions={
           <div className="flex flex-wrap gap-2">
+            {canEscalateHighPriority ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="border-amber-500/60 text-amber-700 hover:bg-amber-500/10 dark:text-amber-300"
+                onClick={() => {
+                  setFormError(null);
+                  setEscalateReason("");
+                  setEscalateOpen(true);
+                }}
+              >
+                <AlertTriangleIcon className="mr-1.5 size-3.5" />
+                Escalate to High Priority
+              </Button>
+            ) : null}
+            {canAcknowledgeHighPriority ? (
+              <Button
+                size="sm"
+                variant="default"
+                onClick={() => {
+                  setFormError(null);
+                  setAckNote("");
+                  setAckOpen(true);
+                }}
+              >
+                <CheckCircle2Icon className="mr-1.5 size-3.5" />
+                Acknowledge High Priority
+              </Button>
+            ) : null}
+            {canResolveHighPriority ? (
+              <Button
+                size="sm"
+                variant="default"
+                onClick={() => {
+                  setFormError(null);
+                  setResolveSolverId(solverOptions[0]?.employeeId ?? "");
+                  setResolveSummary("");
+                  setResolveNextPriority(
+                    activeHighPriority?.previousPriority === "LOW" ? "LOW" : "MEDIUM",
+                  );
+                  setResolveOpen(true);
+                }}
+              >
+                <ShieldCheckIcon className="mr-1.5 size-3.5" />
+                Resolve High Priority
+              </Button>
+            ) : null}
             {canManageExecution && !isLocked ? (
               <Button
                 variant="outline"
@@ -515,6 +725,7 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
                   setEditTitle(project.title);
                   setEditDesc(project.description);
                   setEditPriority(project.priority);
+                  setEditPriorityReason("");
                   setEditStatus(project.status);
                   setEditDeadline(project.deadline);
                   setEditOpen(true);
@@ -556,6 +767,102 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
           </div>
         }
       />
+
+      {activeHighPriority ? (
+        <Card className="mb-4 border-amber-500/60 bg-amber-500/5">
+          <CardContent className="space-y-3 p-4">
+            <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <AlertTriangleIcon className="size-4 text-amber-600 dark:text-amber-400" />
+                  <span className="text-sm font-semibold">Active High Priority Escalation</span>
+                  <Badge variant="destructive" className="text-[11px]">
+                    UNRESOLVED
+                  </Badge>
+                  <Badge variant="outline" className="text-[11px]">
+                    {activeHighPriority.daysElapsed === 0
+                      ? "Escalated today"
+                      : activeHighPriority.daysElapsed === 1
+                        ? "1 day passed"
+                        : `${activeHighPriority.daysElapsed} days passed`}
+                  </Badge>
+                </div>
+                <p className="text-xs text-foreground">
+                  <span className="font-medium text-muted-foreground">Escalation Reason:</span>{" "}
+                  {activeHighPriority.reason}
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  Escalated by {activeHighPriority.escalatedByName} on{" "}
+                  {formatDateTime(activeHighPriority.escalatedAt)} · Daily reminders sent through
+                  Day {activeHighPriority.lastReminderDaySent}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {canAcknowledgeHighPriority ? (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setFormError(null);
+                      setAckNote("");
+                      setAckOpen(true);
+                    }}
+                  >
+                    Acknowledge High Priority
+                  </Button>
+                ) : null}
+                {canResolveHighPriority ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setFormError(null);
+                      setResolveSolverId(solverOptions[0]?.employeeId ?? "");
+                      setResolveSummary("");
+                      setResolveNextPriority(
+                        activeHighPriority.previousPriority === "LOW" ? "LOW" : "MEDIUM",
+                      );
+                      setResolveOpen(true);
+                    }}
+                  >
+                    Resolve High Priority
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 border-t pt-2.5">
+              <div className="text-xs font-medium text-muted-foreground">
+                Developer Acknowledgements ({activeHighPriority.acknowledgedCount}/
+                {activeHighPriority.requiredDeveloperCount})
+              </div>
+              {activeHighPriority.developerAcknowledgements.length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No developers are currently assigned to this project.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {activeHighPriority.developerAcknowledgements.map((ack) => (
+                    <div
+                      key={ack.id}
+                      className="flex items-center gap-1.5 rounded-md border bg-background px-2.5 py-1 text-xs"
+                    >
+                      <span className="font-medium">{ack.employeeName}</span>
+                      <Badge variant={ack.acknowledged ? "secondary" : "outline"} className="text-[10px]">
+                        {ack.acknowledged
+                          ? `Acknowledged ${ack.acknowledgedAt ? formatDate(ack.acknowledgedAt) : ""}`
+                          : "Pending Ack"}
+                      </Badge>
+                      {ack.note ? (
+                        <span className="text-[11px] text-muted-foreground">({ack.note})</span>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Tabs defaultValue="overview" className="space-y-4">
         <TabsList className="flex h-auto flex-wrap justify-start">
@@ -683,6 +990,53 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
               </CardContent>
             </Card>
           </div>
+
+          {project.highPriorityCases.length > 0 ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">High Priority Escalation &amp; Resolution History</CardTitle>
+                <CardDescription>
+                  Complete audit trail of high-priority reasons, developer acknowledgements, solver
+                  attribution, and resolution notes.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3 text-xs">
+                {project.highPriorityCases.map((hp) => (
+                  <div key={hp.id} className="space-y-1.5 rounded-md border p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Badge variant={hp.status === "ACTIVE" ? "destructive" : "secondary"}>
+                          {hp.status}
+                        </Badge>
+                        <span className="font-semibold">Escalated by {hp.escalatedByName}</span>
+                      </div>
+                      <span className="text-muted-foreground">{formatDateTime(hp.escalatedAt)}</span>
+                    </div>
+                    <div>
+                      <span className="font-medium text-muted-foreground">Reason:</span> {hp.reason}
+                    </div>
+                    <div className="text-muted-foreground">
+                      Acknowledgements: {hp.acknowledgedCount}/{hp.requiredDeveloperCount}
+                    </div>
+                    {hp.status === "RESOLVED" ? (
+                      <div className="mt-1.5 rounded bg-emerald-500/10 p-2 text-emerald-900 dark:text-emerald-200">
+                        <div>
+                          <strong>Solved By:</strong> {hp.solvedByDeveloperName ?? "N/A"}{" "}
+                          {hp.solvedByDeveloperDesignation ? `(${hp.solvedByDeveloperDesignation})` : ""}
+                          {" · "}
+                          <strong>Verified By:</strong> {hp.resolvedByName ?? "N/A"} on{" "}
+                          {hp.resolvedAt ? formatDateTime(hp.resolvedAt) : ""}
+                        </div>
+                        <div className="mt-0.5">
+                          <strong>How It Was Solved:</strong> {hp.resolutionSummary}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null}
         </TabsContent>
 
         {/* TEAM & ASSIGNMENTS TAB */}
@@ -1124,6 +1478,7 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
                 <Label>Priority</Label>
                 <select
                   value={editPriority}
+                  disabled={Boolean(activeHighPriority)}
                   onChange={(e) => setEditPriority(e.target.value as PriorityLevel)}
                   className={SELECT_CLS}
                 >
@@ -1135,6 +1490,23 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
                 </select>
               </div>
             </div>
+            {activeHighPriority ? (
+              <p className="text-[11px] text-amber-700 dark:text-amber-300">
+                Priority is locked while an active High Priority escalation is open. Use Resolve
+                High Priority (Sales / Sales Manager / CEO) to close it.
+              </p>
+            ) : editPriority === "HIGH" && project.priority !== "HIGH" ? (
+              <div className="space-y-1">
+                <Label>High Priority Escalation Reason *</Label>
+                <Textarea
+                  required
+                  rows={2}
+                  value={editPriorityReason}
+                  onChange={(e) => setEditPriorityReason(e.target.value)}
+                  placeholder="Explain why this project is being escalated to High Priority..."
+                />
+              </div>
+            ) : null}
             <div className="space-y-1">
               <Label>Target Deadline *</Label>
               <Input type="date" required value={editDeadline} onChange={(e) => setEditDeadline(e.target.value)} />
@@ -1258,6 +1630,149 @@ export function ProjectDetailView({ projectId }: { projectId: string }) {
               </Button>
               <Button type="submit" disabled={submitting}>
                 {submitting ? "Confirming..." : "Confirm Final Delivery"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* ESCALATE TO HIGH PRIORITY MODAL */}
+      <Dialog open={escalateOpen} onOpenChange={setEscalateOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Escalate {project.projectCode} to High Priority</DialogTitle>
+            <DialogDescription>
+              Requires a clear reason. Assigned developers will be notified to acknowledge and the
+              project will appear on the Dashboard High Priority block until resolved by Sales /
+              Sales Manager / CEO.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleEscalateHighPriority} className="space-y-3">
+            {formError ? (
+              <div className="rounded border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
+                {formError}
+              </div>
+            ) : null}
+            <div className="space-y-1">
+              <Label>Escalation Reason *</Label>
+              <Textarea
+                required
+                rows={3}
+                value={escalateReason}
+                onChange={(e) => setEscalateReason(e.target.value)}
+                placeholder="e.g., Production API outage blocking client UAT sign-off..."
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setEscalateOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? "Escalating..." : "Confirm High Priority"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* DEVELOPER ACKNOWLEDGE HIGH PRIORITY MODAL */}
+      <Dialog open={ackOpen} onOpenChange={setAckOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Acknowledge High Priority Escalation</DialogTitle>
+            <DialogDescription>
+              Confirm you have reviewed the high-priority escalation reason on {project.projectCode}.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleAcknowledgeHighPriority} className="space-y-3">
+            {formError ? (
+              <div className="rounded border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
+                {formError}
+              </div>
+            ) : null}
+            <div className="space-y-1">
+              <Label>Acknowledgement Note (Optional)</Label>
+              <Textarea
+                rows={2}
+                value={ackNote}
+                onChange={(e) => setAckNote(e.target.value)}
+                placeholder="Investigating immediately, ETA update to follow..."
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setAckOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? "Submitting..." : "Acknowledge"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* RESOLVE HIGH PRIORITY MODAL (Sales Member / Sales Manager / CEO) */}
+      <Dialog open={resolveOpen} onOpenChange={setResolveOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Resolve High Priority — {project.projectCode}</DialogTitle>
+            <DialogDescription>
+              Assign the developer who solved this issue and explain how it was resolved. Once
+              resolved, the project will leave the Dashboard High Priority list.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleResolveHighPriority} className="space-y-3">
+            {formError ? (
+              <div className="rounded border border-destructive/30 bg-destructive/10 p-2 text-xs text-destructive">
+                {formError}
+              </div>
+            ) : null}
+            <div className="space-y-1">
+              <Label>Solved By (Developer) *</Label>
+              <select
+                required
+                value={resolveSolverId}
+                onChange={(e) => setResolveSolverId(e.target.value)}
+                className={SELECT_CLS}
+              >
+                {solverOptions.length === 0 ? (
+                  <option value="">No active developers available</option>
+                ) : (
+                  solverOptions.map((opt) => (
+                    <option key={opt.employeeId} value={opt.employeeId}>
+                      {opt.name} — {opt.designation}
+                    </option>
+                  ))
+                )}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <Label>How It Was Solved (Resolution Summary) *</Label>
+              <Textarea
+                required
+                rows={3}
+                value={resolveSummary}
+                onChange={(e) => setResolveSummary(e.target.value)}
+                placeholder="Describe root cause and how the high-priority issue was resolved..."
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Priority After Resolution</Label>
+              <select
+                value={resolveNextPriority}
+                onChange={(e) => setResolveNextPriority(e.target.value as "MEDIUM" | "LOW")}
+                className={SELECT_CLS}
+              >
+                <option value="MEDIUM">MEDIUM (Normal)</option>
+                <option value="LOW">LOW</option>
+              </select>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setResolveOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submitting || !resolveSolverId}>
+                {submitting ? "Resolving..." : "Mark Resolved"}
               </Button>
             </DialogFooter>
           </form>

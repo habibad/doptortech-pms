@@ -3,9 +3,11 @@ import type { PrismaClient } from "@/generated/prisma/client";
 import { parseOrThrow } from "@/lib/validations";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
+  maybeScanHighPriorityReminders,
+  maybeScanTimelineReminders,
   processPendingEmailDeliveries,
   retryEmailDelivery,
-  scanUpcomingTaskDeadlines,
+  scanTimelineDeadlineReminders,
   type NotificationPreferenceFlags,
 } from "@/modules/notifications/services/notification-dispatcher.service";
 import {
@@ -130,6 +132,7 @@ export async function getMyNotificationSummary(
   db: DbClientLike,
   ctx: ServiceContext,
 ) {
+  await Promise.all([maybeScanHighPriorityReminders(db), maybeScanTimelineReminders(db)]);
   return getUserNotificationSummary(db, ctx.actor.userId);
 }
 
@@ -278,7 +281,7 @@ export async function triggerAdminDeliveryAction(
     };
   }
   if (input.scanDeadlines) {
-    const scanResult = await scanUpcomingTaskDeadlines(db);
+    const scanResult = await scanTimelineDeadlineReminders(db);
     return {
       mode: "SCAN_DEADLINES" as const,
       scanResult,

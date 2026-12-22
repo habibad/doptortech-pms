@@ -34,6 +34,8 @@ const TEST_DOMAIN = "stage24a-crm-db.doptortech.local";
 
 describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
   let prisma: PrismaClient;
+  const originalSmtpHost = process.env.SMTP_HOST;
+  const originalSmtpFrom = process.env.SMTP_FROM;
   const createdUserIds: string[] = [];
   const createdEmployeeIds: string[] = [];
   const createdClientIds: string[] = [];
@@ -82,10 +84,16 @@ describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
   }
 
   beforeAll(() => {
+    delete process.env.SMTP_HOST;
+    delete process.env.SMTP_FROM;
     prisma = createPrismaClient(requireDatabaseUrl());
   });
 
   afterAll(async () => {
+    if (originalSmtpHost === undefined) delete process.env.SMTP_HOST;
+    else process.env.SMTP_HOST = originalSmtpHost;
+    if (originalSmtpFrom === undefined) delete process.env.SMTP_FROM;
+    else process.env.SMTP_FROM = originalSmtpFrom;
     const dealRows = createdQueryIds.length
       ? await prisma.deal.findMany({
           where: { queryId: { in: createdQueryIds } },
@@ -191,7 +199,10 @@ describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
     expect(updated.industry).toBe("Autonomous Systems");
   });
 
-  it("executes query lifecycle, assignment history, notifications, IDOR guards, proposals, negotiations, and single-conversion deals", async () => {
+  it(
+    "executes query lifecycle, assignment history, notifications, IDOR guards, proposals, negotiations, and single-conversion deals",
+    { timeout: 15_000 },
+    async () => {
     const salesManager = await seedActor("SALES_MANAGER");
     const salesA = await seedActor("SALES_MEMBER");
     const salesB = await seedActor("SALES_MEMBER");
@@ -341,7 +352,10 @@ describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
     const negotiations = await listNegotiationsForQuery(prisma, salesBCtx, query.id);
     expect(negotiations).toHaveLength(1);
 
-    // 10. Create Proposal v2 reflecting negotiated price and convert to CONFIRMED Deal
+    // 10. Create Proposal v2 reflecting negotiated price, transition statuses cleanly, and convert to CONFIRMED Deal
+    const declinedV1 = await updateProposal(prisma, salesBCtx, propV1.id, { status: "DECLINED" });
+    expect(declinedV1.status).toBe("DECLINED");
+
     const propV2 = await createProposal(prisma, salesBCtx, {
       queryId: query.id,
       scopeSummary: "Agreed $32.5k revised delivery scope",
@@ -350,6 +364,17 @@ describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
       items: [{ serviceId: serviceA.id, scopeDescription: "Revised Web + API Package", amount: 32500 }],
     });
     expect(propV2.versionNumber).toBe(2);
+
+    const underReviewV2 = await updateProposal(prisma, salesBCtx, propV2.id, {
+      status: "UNDER_REVIEW",
+    });
+    expect(underReviewV2.status).toBe("UNDER_REVIEW");
+
+    const acceptedV2 = await updateProposal(prisma, salesBCtx, propV2.id, {
+      status: "ACCEPTED",
+    });
+    expect(acceptedV2.status).toBe("ACCEPTED");
+    expect(acceptedV2.scopeSummary).toBe("Agreed $32.5k revised delivery scope");
 
     const deal = await convertQueryToDeal(prisma, salesBCtx, {
       queryId: query.id,

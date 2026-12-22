@@ -423,6 +423,58 @@ export const PROJECT_DETAIL_SELECT = {
       },
     },
   },
+  highPriorityCases: {
+    orderBy: [{ escalatedAt: "desc" as const }],
+    take: 20,
+    select: {
+      id: true,
+      projectId: true,
+      status: true,
+      reason: true,
+      previousPriority: true,
+      escalatedPriority: true,
+      escalatedAt: true,
+      lastReminderDaySent: true,
+      lastReminderSentAt: true,
+      resolvedAt: true,
+      resolutionSummary: true,
+      escalatedBy: {
+        select: {
+          id: true,
+          user: { select: { name: true } },
+        },
+      },
+      resolvedBy: {
+        select: {
+          id: true,
+          user: { select: { name: true } },
+        },
+      },
+      solvedByDeveloper: {
+        select: {
+          id: true,
+          designation: true,
+          user: { select: { name: true } },
+        },
+      },
+      acknowledgements: {
+        orderBy: [{ acknowledgedAt: "asc" as const }],
+        select: {
+          id: true,
+          employeeId: true,
+          note: true,
+          acknowledgedAt: true,
+          employee: {
+            select: {
+              id: true,
+              designation: true,
+              user: { select: { name: true } },
+            },
+          },
+        },
+      },
+    },
+  },
 } satisfies Prisma.ProjectSelect;
 
 export type ProjectDetailRecord = Prisma.ProjectGetPayload<{

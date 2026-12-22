@@ -127,6 +127,28 @@ export const updateProjectSchema = z.object({
   reason: optionalShortText(1000),
 });
 
+export const escalateHighPrioritySchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(5, "High priority escalation reason must be at least 5 characters.")
+    .max(2000),
+});
+
+export const acknowledgeHighPrioritySchema = z.object({
+  note: optionalShortText(1000),
+});
+
+export const resolveHighPrioritySchema = z.object({
+  solvedByDeveloperId: idSchema,
+  resolutionSummary: z
+    .string()
+    .trim()
+    .min(5, "Please explain how the high-priority issue was resolved (at least 5 characters).")
+    .max(4000),
+  postResolutionPriority: z.enum(["LOW", "MEDIUM"]).optional(),
+});
+
 export const assignProjectMemberSchema = z.object({
   employeeId: idSchema,
   assignmentRole: z.enum(PROJECT_ASSIGNMENT_ROLES),
@@ -262,3 +284,6 @@ export type CreateProjectUpdateCommentInput = z.input<typeof createProjectUpdate
 export type ProjectUpdatesQueryInput = z.input<typeof projectUpdatesQuerySchema>;
 export type CreateScopeChangeInput = z.input<typeof createScopeChangeSchema>;
 export type ReviewScopeChangeInput = z.input<typeof reviewScopeChangeSchema>;
+export type EscalateHighPriorityInput = z.input<typeof escalateHighPrioritySchema>;
+export type AcknowledgeHighPriorityInput = z.input<typeof acknowledgeHighPrioritySchema>;
+export type ResolveHighPriorityInput = z.input<typeof resolveHighPrioritySchema>;

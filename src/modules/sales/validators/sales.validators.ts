@@ -44,21 +44,25 @@ export const COMMUNICATION_DIRECTIONS = [
   "OUTBOUND",
 ] as const satisfies readonly CommunicationDirection[];
 
-const currencySchema = z
+const baseCurrencySchema = z
   .string()
   .trim()
   .toUpperCase()
-  .regex(/^[A-Z]{3}$/, "Currency must be a 3-letter ISO code.")
-  .default("USD");
+  .regex(/^[A-Z]{3}$/, "Currency must be a 3-letter ISO code.");
+
+const currencySchema = baseCurrencySchema.default("USD");
 
 const optionalShortText = (maxLen: number) =>
   z
     .string()
     .trim()
     .max(maxLen, `Text must not exceed ${maxLen} characters.`)
-    .optional()
     .nullable()
-    .transform((v) => (v && v.length > 0 ? v : null));
+    .optional()
+    .transform((v) => {
+      if (v === undefined) return undefined;
+      return v && v.length > 0 ? v : null;
+    });
 
 const optionalDateSchema = z
   .union([
@@ -108,7 +112,7 @@ export const createProposalSchema = z.object({
 export const updateProposalSchema = z.object({
   status: z.enum(PROPOSAL_STATUSES).optional(),
   scopeSummary: optionalShortText(3000),
-  currency: currencySchema.optional(),
+  currency: baseCurrencySchema.optional(),
   validUntil: optionalDateSchema,
   notes: optionalShortText(2000),
   items: z.array(proposalItemInputSchema).min(1).max(25).optional(),

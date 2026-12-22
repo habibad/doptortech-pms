@@ -676,6 +676,170 @@ export async function assertCanManageProjectExecution(
 }
 
 /**
+ * Enforces authority to escalate a project to High Priority (`PROJECT_MANAGER`, `SALES_MANAGER`,
+ * `SALES_MEMBER`, or `ADMIN_CEO`). Developers and Project Assigners cannot escalate project priority.
+ */
+export async function assertCanEscalateProjectHighPriority(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required.");
+  }
+
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  const hasAuthorizedRole = actor.roles.some((r) =>
+    r === "ADMIN_CEO" ||
+    r === "PROJECT_MANAGER" ||
+    r === "SALES_MANAGER" ||
+    r === "SALES_MEMBER",
+  );
+
+  if (!hasAuthorizedRole) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "project_high_priority_escalate",
+    });
+    throw new ForbiddenError(
+      "Only a Project Manager, Sales Manager, Sales Member, or Admin / CEO may escalate a project to High Priority.",
+    );
+  }
+
+  if (actor.roles.includes("ADMIN_CEO") || hasPermission(actor, PERMISSION_CODES.SYSTEM_MANAGE)) {
+    return;
+  }
+
+  if (
+    (actor.roles.includes("SALES_MEMBER") || actor.roles.includes("SALES_MANAGER")) &&
+    hasPermission(actor, PERMISSION_CODES.PROJECTS_READ_ALL)
+  ) {
+    return;
+  }
+
+  const activeAssignment = await db.projectAssignment.findFirst({
+    where: {
+      projectId,
+      employeeId: actor.employeeId,
+      assignmentRole: { in: ["PROJECT_MANAGER", "SALES_MANAGER", "SALES_MEMBER"] },
+      endedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!activeAssignment) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "project_high_priority_escalate_not_assigned",
+    });
+    throw new ForbiddenError(
+      "You must be an active Project Manager, Sales Manager, or Sales Member on this project to escalate priority.",
+    );
+  }
+}
+
+/**
+ * Enforces Developer Acknowledgement authority for active High Priority escalations:
+ * only active Developers (`PRIMARY_DEVELOPER`, `SECONDARY_DEVELOPER`, `ADDITIONAL_DEVELOPER`) on the project.
+ */
+export async function assertCanAcknowledgeProjectHighPriority(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required.");
+  }
+
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  const devAssignment = await db.projectAssignment.findFirst({
+    where: {
+      projectId,
+      employeeId: actor.employeeId,
+      assignmentRole: {
+        in: ["PRIMARY_DEVELOPER", "SECONDARY_DEVELOPER", "ADDITIONAL_DEVELOPER"],
+      },
+      endedAt: null,
+    },
+    select: { id: true },
+  });
+
+  if (!devAssignment) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "project_high_priority_acknowledge_not_dev",
+    });
+    throw new ForbiddenError(
+      "Only active assigned Developers on this project may submit High Priority acknowledgement.",
+    );
+  }
+}
+
+/**
+ * Enforces High Priority Resolution authority: strictly `SALES_MEMBER`, `SALES_MANAGER`, or `ADMIN_CEO`.
+ */
+export async function assertCanResolveProjectHighPriority(
+  db: DbClientLike,
+  actor: AuthorizationContext,
+  projectId: string,
+  audit?: PolicyAuditContext,
+): Promise<void> {
+  if (!actor.employeeId) {
+    throw new ForbiddenError("Active employee profile is required.");
+  }
+
+  const project = await db.project.findUnique({
+    where: { id: projectId },
+    select: { id: true },
+  });
+  if (!project) {
+    throw new NotFoundError("Project not found.");
+  }
+
+  const canResolve = actor.roles.some(
+    (r) => r === "SALES_MEMBER" || r === "SALES_MANAGER" || r === "ADMIN_CEO",
+  );
+
+  if (!canResolve) {
+    await recordAuthorizationDenied(db, {
+      actorId: actor.userId,
+      entityType: "PROJECT",
+      entityId: projectId,
+      ipAddress: audit?.ipAddress,
+      operation: "project_high_priority_resolve_forbidden",
+    });
+    throw new ForbiddenError(
+      "Only a Sales Member, Sales Manager, or Admin / CEO may resolve a High Priority escalation.",
+    );
+  }
+}
+
+/**
  * Enforces task progress/work mutation authority (`assertCanWorkOnTask`).
  * - Active Project Manager (holding `tasks:manage`) returns `{ canManageTasks: true }`.
  * - Assigned Developer (holding `deliverables:submit` + active `TaskAssignment`) returns `{ canManageTasks: false }`.

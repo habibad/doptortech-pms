@@ -265,6 +265,42 @@ export interface ProjectActivityDto {
   actorDesignation: string;
 }
 
+export interface HighPriorityAckDto {
+  id: string;
+  employeeId: string;
+  employeeName: string;
+  designation: string;
+  assignmentRole: ProjectAssignmentRole | null;
+  acknowledged: boolean;
+  acknowledgedAt: string | null;
+  note: string | null;
+}
+
+export interface ProjectHighPriorityCaseDto {
+  id: string;
+  projectId: string;
+  status: "ACTIVE" | "RESOLVED";
+  reason: string;
+  previousPriority: PriorityLevel;
+  escalatedPriority: PriorityLevel;
+  escalatedAt: string;
+  escalatedById: string;
+  escalatedByName: string;
+  daysElapsed: number;
+  lastReminderDaySent: number;
+  lastReminderSentAt: string | null;
+  resolvedAt: string | null;
+  resolvedById: string | null;
+  resolvedByName: string | null;
+  solvedByDeveloperId: string | null;
+  solvedByDeveloperName: string | null;
+  solvedByDeveloperDesignation: string | null;
+  resolutionSummary: string | null;
+  developerAcknowledgements: HighPriorityAckDto[];
+  acknowledgedCount: number;
+  requiredDeveloperCount: number;
+}
+
 export interface ProjectDetailDto extends ProjectSummaryDto {
   clientApprovalReference: string | null;
   clientApprovalNotes: string | null;
@@ -371,6 +407,8 @@ export interface ProjectDetailDto extends ProjectSummaryDto {
   }>;
   updates: ProjectUpdateDto[];
   activities: ProjectActivityDto[];
+  activeHighPriority: ProjectHighPriorityCaseDto | null;
+  highPriorityCases: ProjectHighPriorityCaseDto[];
   candidates: {
     projectManagers: AssignableEmployeeOptionDto[];
     salesManagers: AssignableEmployeeOptionDto[];

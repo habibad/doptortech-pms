@@ -153,6 +153,11 @@ export async function updateProjectDetails(
       status: true,
       launchDate: true,
       deadline: true,
+      highPriorityCases: {
+        where: { status: "ACTIVE" },
+        select: { id: true },
+        take: 1,
+      },
     },
   });
   if (!existing) {
@@ -160,6 +165,24 @@ export async function updateProjectDetails(
   }
   if (existing.status === "CANCELLED" || existing.status === "DELIVERED") {
     throw new ConflictError(`Cannot modify a project with status ${existing.status}.`);
+  }
+
+  const isConvertingToHigh = Boolean(input.priority === "HIGH" && existing.priority !== "HIGH");
+  if (isConvertingToHigh && (!input.reason || input.reason.trim().length < 5)) {
+    throw new BadRequestError(
+      "A reason (at least 5 characters) is required when converting a project to High Priority.",
+    );
+  }
+
+  const hasActiveHighPriority = existing.highPriorityCases.length > 0;
+  if (
+    hasActiveHighPriority &&
+    input.priority &&
+    (input.priority === "LOW" || input.priority === "MEDIUM")
+  ) {
+    throw new ConflictError(
+      "An active High Priority escalation exists. Use Resolve High Priority (Sales Member / Sales Manager / Admin-CEO) to resolve it with solver attribution and summary.",
+    );
   }
 
   if (input.status === "DELIVERED") {
@@ -223,9 +246,24 @@ export async function updateProjectDetails(
           changedById: ctx.actor.employeeId!,
           oldPriority: existing.priority,
           newPriority: input.priority,
+          reason: input.reason ?? null,
           changedAt: now,
         },
       });
+
+      if (input.priority === "HIGH" && !hasActiveHighPriority) {
+        await tx.projectHighPriorityCase.create({
+          data: {
+            projectId,
+            escalatedById: ctx.actor.employeeId!,
+            reason: input.reason!,
+            previousPriority: existing.priority === "URGENT" ? "MEDIUM" : existing.priority,
+            escalatedPriority: "HIGH",
+            status: "ACTIVE",
+            escalatedAt: now,
+          },
+        });
+      }
     }
 
     if (deadlineChanged && input.deadline) {
@@ -268,7 +306,7 @@ export async function updateProjectDetails(
           projectId,
           eventType: "PROJECT_PRIORITY_CHANGED",
           title: `Priority Updated (${existing.priority} → ${input.priority}): ${existing.projectCode}`,
-          message: `${ctx.actor.name} changed project priority of ${existing.projectCode} (${effectiveTitle}) from ${existing.priority} to ${input.priority}.`,
+          message: `${ctx.actor.name} changed project priority of ${existing.projectCode} (${effectiveTitle}) from ${existing.priority} to ${input.priority}.${input.reason ? ` Reason: ${input.reason}` : ""}`,
           entityType: "PROJECT",
           entityId: projectId,
           actionUrl: `/projects/${projectId}`,

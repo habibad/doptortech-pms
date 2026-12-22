@@ -12,6 +12,7 @@ import {
   convertQueryToDealSchema,
   createProposalSchema,
   recordNegotiationSchema,
+  updateProposalSchema,
 } from "@/modules/sales";
 
 describe("CRM & Sales Lifecycle and Zod Validators", () => {
@@ -77,6 +78,14 @@ describe("CRM & Sales Lifecycle and Zod Validators", () => {
     if (validProposal.success) {
       expect(validProposal.data.currency).toBe("USD");
     }
+
+    const statusOnlyProposalPatch = updateProposalSchema.parse({ status: "ACCEPTED" });
+    expect(statusOnlyProposalPatch).toEqual({ status: "ACCEPTED" });
+    expect(statusOnlyProposalPatch.scopeSummary).toBeUndefined();
+    expect(statusOnlyProposalPatch.currency).toBeUndefined();
+    expect(statusOnlyProposalPatch.validUntil).toBeUndefined();
+    expect(statusOnlyProposalPatch.notes).toBeUndefined();
+    expect(statusOnlyProposalPatch.items).toBeUndefined();
 
     const negParsed = recordNegotiationSchema.safeParse({
       discussionSummary: "Client requested milestone adjustment",
