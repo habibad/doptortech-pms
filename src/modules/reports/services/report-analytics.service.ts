@@ -1,5 +1,6 @@
 import "server-only";
 import { NotFoundError } from "@/lib/errors";
+import { isProfileTrackedLeadSource } from "@/modules/clients/validators/crm-lifecycle";
 import { getReportingEnv } from "@/lib/env.server";
 import {
   maybeScanHighPriorityReminders,
@@ -614,8 +615,16 @@ export async function computeSalesCrmReportData(
         estimatedBudget: true,
         qualifiedAt: true,
         leadSourceId: true,
+        sourceProfileName: true,
         services: { select: { serviceId: true } },
-        deal: { select: { id: true, status: true, confirmedBudget: true } },
+        deal: {
+          select: {
+            id: true,
+            status: true,
+            confirmedBudget: true,
+            projects: { select: { id: true } },
+          },
+        },
       },
     }),
     db.queryAssignment.findMany({
@@ -668,6 +677,7 @@ export async function computeSalesCrmReportData(
           select: {
             queryCode: true,
             leadSourceId: true,
+            sourceProfileName: true,
             client: { select: { companyName: true } },
             services: { select: { serviceId: true } },
             assignments: {
@@ -676,6 +686,7 @@ export async function computeSalesCrmReportData(
             },
           },
         },
+        projects: { select: { id: true } },
       },
     }),
     db.clientQuery.findMany({
@@ -842,12 +853,100 @@ export async function computeSalesCrmReportData(
           queriesCount: cohortQ.length,
           qualifiedCount: qualifiedQ.length,
           confirmedDealsCount: opDeals.length,
+          projectsLaunchedCount: opDeals.filter((d) => d.projects.length > 0).length,
           confirmedBudget: round2(opDeals.reduce((s, d) => s + Number(d.confirmedBudget.toString()), 0)),
           operationalConversionPercent: safePercent(opDeals.length, cohortQ.length),
           cohortConversionPercent: safePercent(cohortWon, cohortQ.length),
         };
       })
       .filter((r) => r.queriesCount > 0 || r.confirmedDealsCount > 0),
+    byLeadSourceProfile: (() => {
+      const leadSourceNameMap = new Map(leadSources.map((ls) => [ls.id, ls.name]));
+      const buckets = new Map<
+        string,
+        {
+          leadSourceId: string;
+          leadSourceName: string;
+          profileName: string;
+          queriesCount: number;
+          qualifiedCount: number;
+          cohortWonCount: number;
+          confirmedDealsCount: number;
+          projectsLaunchedCount: number;
+          confirmedBudget: number;
+        }
+      >();
+
+      const ensureBucket = (leadSourceId: string, rawProfile: string | null) => {
+        const sourceName = leadSourceNameMap.get(leadSourceId) ?? "Unknown";
+        const trimmed = rawProfile?.trim() ?? "";
+        if (!trimmed && !isProfileTrackedLeadSource(sourceName)) {
+          return null;
+        }
+        const profileName = trimmed || "Unspecified Profile";
+        const key = `${leadSourceId}:${profileName.toLowerCase()}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = {
+            leadSourceId,
+            leadSourceName: sourceName,
+            profileName,
+            queriesCount: 0,
+            qualifiedCount: 0,
+            cohortWonCount: 0,
+            confirmedDealsCount: 0,
+            projectsLaunchedCount: 0,
+            confirmedBudget: 0,
+          };
+          buckets.set(key, bucket);
+        }
+        return bucket;
+      };
+
+      for (const q of queriesInPeriod) {
+        const bucket = ensureBucket(q.leadSourceId, q.sourceProfileName);
+        if (!bucket) continue;
+        bucket.queriesCount += 1;
+        if (q.qualifiedAt !== null || isQualifiedStatus(q.status)) {
+          bucket.qualifiedCount += 1;
+        }
+        if (isWonDealStatus(q.deal?.status)) {
+          bucket.cohortWonCount += 1;
+        }
+      }
+
+      for (const d of confirmedDeals) {
+        const bucket = ensureBucket(d.query.leadSourceId, d.query.sourceProfileName);
+        if (!bucket) continue;
+        bucket.confirmedDealsCount += 1;
+        bucket.confirmedBudget = round2(
+          bucket.confirmedBudget + Number(d.confirmedBudget.toString()),
+        );
+        if (d.projects.length > 0) {
+          bucket.projectsLaunchedCount += d.projects.length;
+        }
+      }
+
+      return Array.from(buckets.values())
+        .map((b) => ({
+          leadSourceId: b.leadSourceId,
+          leadSourceName: b.leadSourceName,
+          profileName: b.profileName,
+          queriesCount: b.queriesCount,
+          qualifiedCount: b.qualifiedCount,
+          confirmedDealsCount: b.confirmedDealsCount,
+          projectsLaunchedCount: b.projectsLaunchedCount,
+          confirmedBudget: b.confirmedBudget,
+          operationalConversionPercent: safePercent(b.confirmedDealsCount, b.queriesCount),
+          cohortConversionPercent: safePercent(b.cohortWonCount, b.queriesCount),
+        }))
+        .sort(
+          (a, b) =>
+            b.confirmedDealsCount - a.confirmedDealsCount ||
+            b.queriesCount - a.queriesCount ||
+            a.profileName.localeCompare(b.profileName),
+        );
+    })(),
     byService: services
       .map((svc) => {
         const cohortQ = queriesInPeriod.filter((q) => q.services.some((s) => s.serviceId === svc.id));
@@ -942,7 +1041,26 @@ export async function computeProjectDeliveryReportData(
         deadline: true,
         deliveredAt: true,
         cancelledAt: true,
+        updatedAt: true,
+        budget: true,
         client: { select: { companyName: true } },
+        cancellations: {
+          where: { approvalStatus: "APPROVED" },
+          orderBy: [{ approvedAt: "desc" }],
+          take: 1,
+          select: { cancelledAt: true, approvedAt: true },
+        },
+        deal: {
+          select: {
+            query: {
+              select: {
+                leadSourceId: true,
+                sourceProfileName: true,
+                leadSource: { select: { name: true } },
+              },
+            },
+          },
+        },
         services: { select: { serviceId: true } },
         assignments: {
           where: { endedAt: null },
@@ -1051,8 +1169,13 @@ export async function computeProjectDeliveryReportData(
   const deliveredInPeriod = allProjects.filter(
     (p) => p.status === "DELIVERED" && inHalfOpen(p.deliveredAt, startUtc, nextPeriodStartUtc),
   );
+  const resolveProjectCancelledAt = (p: (typeof allProjects)[number]): Date | null => {
+    if (p.status !== "CANCELLED") return null;
+    return p.cancelledAt ?? p.cancellations[0]?.cancelledAt ?? p.cancellations[0]?.approvedAt ?? p.updatedAt;
+  };
+
   const cancelledInPeriod = allProjects.filter(
-    (p) => p.status === "CANCELLED" && inHalfOpen(p.cancelledAt, startUtc, nextPeriodStartUtc),
+    (p) => p.status === "CANCELLED" && inHalfOpen(resolveProjectCancelledAt(p), startUtc, nextPeriodStartUtc),
   );
   const activeProjects = allProjects.filter(
     (p) => p.status !== "DELIVERED" && p.status !== "CANCELLED",
@@ -1175,8 +1298,9 @@ export async function computeProjectDeliveryReportData(
       const dRow = trendMap.get(dmk);
       if (dRow) dRow.deliveredCount += 1;
     }
-    if (p.status === "CANCELLED" && p.cancelledAt) {
-      const cmk = formatMonthKeyInTimeZone(p.cancelledAt, tz);
+    const effectiveCancelledAt = resolveProjectCancelledAt(p);
+    if (p.status === "CANCELLED" && effectiveCancelledAt) {
+      const cmk = formatMonthKeyInTimeZone(effectiveCancelledAt, tz);
       const cRow = trendMap.get(cmk);
       if (cRow) cRow.cancelledCount += 1;
     }
@@ -1189,6 +1313,81 @@ export async function computeProjectDeliveryReportData(
       const amk = formatMonthKeyInTimeZone(d.approvedAt, tz);
       const aRow = trendMap.get(amk);
       if (aRow) aRow.deliverablesApprovedCount += 1;
+    }
+  }
+
+  const byLeadSourceMap = new Map<
+    string,
+    {
+      leadSourceId: string;
+      leadSourceName: string;
+      totalProjects: number;
+      launchedInPeriod: number;
+      activeProjects: number;
+      deliveredProjects: number;
+      totalBudget: number;
+    }
+  >();
+  const byLeadSourceProfileMap = new Map<
+    string,
+    {
+      leadSourceId: string;
+      leadSourceName: string;
+      profileName: string;
+      totalProjects: number;
+      launchedInPeriod: number;
+      activeProjects: number;
+      deliveredProjects: number;
+      totalBudget: number;
+    }
+  >();
+
+  for (const p of allProjects) {
+    const q = p.deal?.query;
+    if (!q) continue;
+    const isLaunchedInPeriod =
+      p.launchDate.getTime() >= startDateOnly.getTime() &&
+      p.launchDate.getTime() < nextPeriodStartDateOnly.getTime();
+    const isActive = p.status !== "DELIVERED" && p.status !== "CANCELLED";
+    const isDelivered = p.status === "DELIVERED";
+    const budgetNum = Number(p.budget.toString());
+
+    const srcEntry = byLeadSourceMap.get(q.leadSourceId) ?? {
+      leadSourceId: q.leadSourceId,
+      leadSourceName: q.leadSource.name,
+      totalProjects: 0,
+      launchedInPeriod: 0,
+      activeProjects: 0,
+      deliveredProjects: 0,
+      totalBudget: 0,
+    };
+    srcEntry.totalProjects += 1;
+    if (isLaunchedInPeriod) srcEntry.launchedInPeriod += 1;
+    if (isActive) srcEntry.activeProjects += 1;
+    if (isDelivered) srcEntry.deliveredProjects += 1;
+    srcEntry.totalBudget = round2(srcEntry.totalBudget + budgetNum);
+    byLeadSourceMap.set(q.leadSourceId, srcEntry);
+
+    const trimmedProfile = q.sourceProfileName?.trim() ?? "";
+    if (trimmedProfile || isProfileTrackedLeadSource(q.leadSource.name)) {
+      const profileName = trimmedProfile || "Unspecified Profile";
+      const profileKey = `${q.leadSourceId}:${profileName.toLowerCase()}`;
+      const profEntry = byLeadSourceProfileMap.get(profileKey) ?? {
+        leadSourceId: q.leadSourceId,
+        leadSourceName: q.leadSource.name,
+        profileName,
+        totalProjects: 0,
+        launchedInPeriod: 0,
+        activeProjects: 0,
+        deliveredProjects: 0,
+        totalBudget: 0,
+      };
+      profEntry.totalProjects += 1;
+      if (isLaunchedInPeriod) profEntry.launchedInPeriod += 1;
+      if (isActive) profEntry.activeProjects += 1;
+      if (isDelivered) profEntry.deliveredProjects += 1;
+      profEntry.totalBudget = round2(profEntry.totalBudget + budgetNum);
+      byLeadSourceProfileMap.set(profileKey, profEntry);
     }
   }
 
@@ -1224,6 +1423,12 @@ export async function computeProjectDeliveryReportData(
       status: status as ProjectDeliveryReportDto["byStatus"][number]["status"],
       count,
     })),
+    byLeadSource: Array.from(byLeadSourceMap.values()).sort(
+      (a, b) => b.totalProjects - a.totalProjects || a.leadSourceName.localeCompare(b.leadSourceName),
+    ),
+    byLeadSourceProfile: Array.from(byLeadSourceProfileMap.values()).sort(
+      (a, b) => b.totalProjects - a.totalProjects || a.profileName.localeCompare(b.profileName),
+    ),
     byService: services
       .map((svc) => {
         const svcProjs = allProjects.filter((p) => p.services.some((s) => s.serviceId === svc.id));
@@ -1282,6 +1487,8 @@ export async function computeProjectDeliveryReportData(
         launchDate: p.launchDate.toISOString().slice(0, 10),
         deliveredAt: p.deliveredAt ? p.deliveredAt.toISOString() : null,
         isOverdue,
+        leadSourceName: p.deal?.query?.leadSource?.name ?? null,
+        sourceProfileName: p.deal?.query?.sourceProfileName ?? null,
       };
     }),
   };
@@ -1798,6 +2005,16 @@ export async function getAgencyDashboardSummary(
     PERMISSION_CODES.PROJECTS_VERIFY_SALES_BRIEF,
   ]);
 
+  const isDeveloperOnly =
+    !canViewAllProjects &&
+    !hasAnyPermission(ctx.actor, [
+      PERMISSION_CODES.PROJECTS_ASSIGN_MANAGERS,
+      PERMISSION_CODES.PROJECTS_ASSIGN_DEVELOPERS,
+      PERMISSION_CODES.PROJECTS_ASSIGN_SALES_MEMBER,
+      PERMISSION_CODES.QUERIES_READ,
+      PERMISSION_CODES.HANDOVERS_SUBMIT,
+    ]);
+
   const projectScopeWhere = canViewAllProjects
     ? {}
     : ctx.actor.employeeId
@@ -1807,13 +2024,18 @@ export async function getAgencyDashboardSummary(
   const taskScopeWhere = canViewAllProjects
     ? { parentTaskId: null }
     : ctx.actor.employeeId
-      ? {
-          parentTaskId: null,
-          OR: [
-            { assignments: { some: { employeeId: ctx.actor.employeeId, endedAt: null } } },
-            { project: { assignments: { some: { employeeId: ctx.actor.employeeId, endedAt: null } } } },
-          ],
-        }
+      ? isDeveloperOnly
+        ? {
+            parentTaskId: null,
+            assignments: { some: { employeeId: ctx.actor.employeeId, endedAt: null } },
+          }
+        : {
+            parentTaskId: null,
+            OR: [
+              { assignments: { some: { employeeId: ctx.actor.employeeId, endedAt: null } } },
+              { project: { assignments: { some: { employeeId: ctx.actor.employeeId, endedAt: null } } } },
+            ],
+          }
       : { id: "00000000-0000-0000-0000-000000000000" };
 
   const [
@@ -2010,10 +2232,18 @@ export async function getAgencyDashboardSummary(
   const projectsInProgress = projects.filter((p) => p.status === "IN_PROGRESS").length;
 
   let pendingTasks = 0;
+  let tasksInReview = 0;
+  let tasksCompleted = 0;
   for (const grp of taskGroups) {
     const st = statusLookup.get(grp.statusId);
-    if (st && st.code !== "APPROVED_COMPLETED") {
+    if (!st) continue;
+    if (st.code === "APPROVED_COMPLETED") {
+      tasksCompleted += grp._count.id;
+    } else {
       pendingTasks += grp._count.id;
+      if (st.code === "SUBMITTED_UNDER_REVIEW") {
+        tasksInReview += grp._count.id;
+      }
     }
   }
   const overdueTasks = upcomingTasks.filter(
@@ -2041,6 +2271,8 @@ export async function getAgencyDashboardSummary(
       projectsDelivered,
       projectsOnHold,
       pendingTasks,
+      tasksInReview,
+      tasksCompleted,
       overdueTasks,
       overdueMilestones,
       activeClientQueries: activeQueriesCount,

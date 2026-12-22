@@ -18,6 +18,7 @@ import {
 import { MetricCard } from "@/components/dashboard/metric-card";
 import { TaskStatusChart } from "@/components/dashboard/task-status-chart";
 import { PageContainer } from "@/components/layout/page-container";
+import { useRolePreview } from "@/components/providers/role-preview-provider";
 import { EmptyState } from "@/components/shared/empty-state";
 import { LoadingSkeleton } from "@/components/shared/loading-skeleton";
 import { PageHeader } from "@/components/shared/page-header";
@@ -26,14 +27,30 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { useEffectiveCapabilities } from "@/hooks/use-effective-capabilities";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import type { AgencyDashboardDto } from "@/modules/reports/types/report.types";
 
 export default function DashboardPage() {
+  const effectiveCaps = useEffectiveCapabilities();
+  const { role, isPreviewActive } = useRolePreview();
   const [data, setData] = useState<AgencyDashboardDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+
+  const isDeveloperView = Boolean(
+    (isPreviewActive && role === "DEVELOPER") ||
+      (data &&
+        !data.capabilities.canViewAllProjects &&
+        !data.capabilities.canLaunchProjects &&
+        !data.capabilities.canViewQueries &&
+        !data.capabilities.canViewReports &&
+        !data.capabilities.canViewHandovers &&
+        !effectiveCaps.canManageMilestonesTasks &&
+        !effectiveCaps.canAssignPmSm &&
+        !effectiveCaps.canAssignDevelopers),
+  );
 
   const reload = useCallback(() => {
     setReloadNonce((n) => n + 1);
@@ -72,8 +89,12 @@ export default function DashboardPage() {
   return (
     <PageContainer>
       <PageHeader
-        title="Agency Operations Dashboard"
-        description="Unified PostgreSQL visibility across client queries, launched projects, milestones, shift handovers, and task delivery."
+        title={isDeveloperView ? "Developer Workspace Dashboard" : "Agency Operations Dashboard"}
+        description={
+          isDeveloperView
+            ? "Your active assigned projects, assigned tasks, upcoming deadlines, milestones, and high-priority alerts."
+            : "Unified PostgreSQL visibility across client queries, launched projects, milestones, shift handovers, and task delivery."
+        }
         badge={
           data ? (
             <Badge variant="outline">Timezone: {data.reportingTimezone}</Badge>
@@ -83,23 +104,36 @@ export default function DashboardPage() {
         }
         actions={
           <div className="flex flex-wrap gap-2">
-            {data?.capabilities.canViewQueries ? (
-              <Button variant="outline" size="sm" render={<Link href="/sales/queries" />}>
-                Client Queries
-              </Button>
-            ) : null}
-            {data?.capabilities.canViewReports ? (
-              <Button variant="outline" size="sm" render={<Link href="/reports/monthly" />}>
-                <BarChart3Icon className="mr-1.5 size-3.5" />
-                Monthly Reports
-              </Button>
-            ) : null}
-            {data?.capabilities.canLaunchProjects ? (
-              <Button size="sm" render={<Link href="/projects/launches" />}>
-                <RocketIcon className="mr-1.5 size-3.5" />
-                Launch Project
-              </Button>
-            ) : null}
+            {isDeveloperView ? (
+              <>
+                <Button variant="outline" size="sm" render={<Link href="/projects/my-projects" />}>
+                  My Assigned Projects
+                </Button>
+                <Button size="sm" render={<Link href="/tasks" />}>
+                  My Tasks
+                </Button>
+              </>
+            ) : (
+              <>
+                {data?.capabilities.canViewQueries ? (
+                  <Button variant="outline" size="sm" render={<Link href="/sales/queries" />}>
+                    Client Queries
+                  </Button>
+                ) : null}
+                {data?.capabilities.canViewReports ? (
+                  <Button variant="outline" size="sm" render={<Link href="/reports/monthly" />}>
+                    <BarChart3Icon className="mr-1.5 size-3.5" />
+                    Monthly Reports
+                  </Button>
+                ) : null}
+                {data?.capabilities.canLaunchProjects ? (
+                  <Button size="sm" render={<Link href="/projects/launches" />}>
+                    <RocketIcon className="mr-1.5 size-3.5" />
+                    Launch Project
+                  </Button>
+                ) : null}
+              </>
+            )}
           </div>
         }
       />
@@ -118,80 +152,115 @@ export default function DashboardPage() {
         />
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <MetricCard
-              title="Total Projects"
-              value={data.kpis.totalProjects}
-              subtitle={
-                data.capabilities.canViewAllProjects
-                  ? "Across agency portfolio"
-                  : "Scoped to your assignments"
-              }
-              icon={<FolderKanbanIcon className="size-4" />}
-              tone="primary"
-              href="/projects"
-            />
-            <MetricCard
-              title="Active Projects"
-              value={data.kpis.activeProjects}
-              subtitle="Launched & executing"
-              icon={<ActivityIcon className="size-4" />}
-              tone="info"
-              href="/projects"
-            />
-            <MetricCard
-              title="Projects In Progress"
-              value={data.kpis.projectsInProgress}
-              subtitle="Active sprint delivery"
-              icon={<RocketIcon className="size-4" />}
-              tone="primary"
-              href="/projects"
-            />
-            <MetricCard
-              title="Projects Delivered"
-              value={data.kpis.projectsDelivered}
-              subtitle="Client delivery confirmed"
-              icon={<CheckCircle2Icon className="size-4" />}
-              tone="success"
-              href="/projects"
-            />
-            <MetricCard
-              title="Pending Tasks"
-              value={data.kpis.pendingTasks}
-              subtitle="Open leaf tasks across milestones"
-              icon={<ClockIcon className="size-4" />}
-              tone="info"
-              href="/tasks"
-            />
-            <MetricCard
-              title="Overdue Tasks"
-              value={data.kpis.overdueTasks}
-              subtitle="Requires PM escalation"
-              icon={<AlertCircleIcon className="size-4" />}
-              tone="danger"
-              href="/tasks"
-            />
-            <MetricCard
-              title="Active Client Queries"
-              value={data.kpis.activeClientQueries !== null ? data.kpis.activeClientQueries : "Restricted"}
-              subtitle={
-                data.capabilities.canViewQueries
-                  ? "In qualification & proposal"
-                  : "Sales pipeline permission scoped"
-              }
-              icon={<BriefcaseIcon className="size-4" />}
-              tone="warning"
-              href={data.capabilities.canViewQueries ? "/sales/queries" : undefined}
-            />
-            <MetricCard
-              title="Projects On Hold"
-              value={data.kpis.projectsOnHold}
-              subtitle="Paused pending client"
-              icon={<PauseCircleIcon className="size-4" />}
-              tone="warning"
-              href="/projects"
-            />
-          </div>
+          {isDeveloperView ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <MetricCard
+                title="My Active Projects"
+                value={data.kpis.activeProjects}
+                subtitle={`${data.kpis.projectsInProgress} in active execution`}
+                icon={<FolderKanbanIcon className="size-4" />}
+                tone="primary"
+                href="/projects/my-projects"
+              />
+              <MetricCard
+                title="My Pending Tasks"
+                value={data.kpis.pendingTasks}
+                subtitle="Open tasks assigned to you"
+                icon={<ClockIcon className="size-4" />}
+                tone="info"
+                href="/tasks"
+              />
+              <MetricCard
+                title="Tasks In Review"
+                value={data.kpis.tasksInReview ?? 0}
+                subtitle={`${data.kpis.tasksCompleted ?? 0} completed & approved`}
+                icon={<CheckCircle2Icon className="size-4" />}
+                tone="success"
+                href="/tasks"
+              />
+              <MetricCard
+                title="Overdue Tasks"
+                value={data.kpis.overdueTasks}
+                subtitle="Past deadline — needs attention"
+                icon={<AlertCircleIcon className="size-4" />}
+                tone="danger"
+                href="/tasks"
+              />
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <MetricCard
+                title="Total Projects"
+                value={data.kpis.totalProjects}
+                subtitle={
+                  data.capabilities.canViewAllProjects
+                    ? "Across agency portfolio"
+                    : "Scoped to your assignments"
+                }
+                icon={<FolderKanbanIcon className="size-4" />}
+                tone="primary"
+                href="/projects"
+              />
+              <MetricCard
+                title="Active Projects"
+                value={data.kpis.activeProjects}
+                subtitle="Launched & executing"
+                icon={<ActivityIcon className="size-4" />}
+                tone="info"
+                href="/projects"
+              />
+              <MetricCard
+                title="Projects In Progress"
+                value={data.kpis.projectsInProgress}
+                subtitle="Active sprint delivery"
+                icon={<RocketIcon className="size-4" />}
+                tone="primary"
+                href="/projects"
+              />
+              <MetricCard
+                title="Projects Delivered"
+                value={data.kpis.projectsDelivered}
+                subtitle="Client delivery confirmed"
+                icon={<CheckCircle2Icon className="size-4" />}
+                tone="success"
+                href="/projects"
+              />
+              <MetricCard
+                title="Pending Tasks"
+                value={data.kpis.pendingTasks}
+                subtitle="Open leaf tasks across milestones"
+                icon={<ClockIcon className="size-4" />}
+                tone="info"
+                href="/tasks"
+              />
+              <MetricCard
+                title="Overdue Tasks"
+                value={data.kpis.overdueTasks}
+                subtitle="Requires PM escalation"
+                icon={<AlertCircleIcon className="size-4" />}
+                tone="danger"
+                href="/tasks"
+              />
+              {data.capabilities.canViewQueries ? (
+                <MetricCard
+                  title="Active Client Queries"
+                  value={data.kpis.activeClientQueries ?? 0}
+                  subtitle="In qualification & proposal"
+                  icon={<BriefcaseIcon className="size-4" />}
+                  tone="warning"
+                  href="/sales/queries"
+                />
+              ) : null}
+              <MetricCard
+                title="Projects On Hold"
+                value={data.kpis.projectsOnHold}
+                subtitle="Paused pending client"
+                icon={<PauseCircleIcon className="size-4" />}
+                tone="warning"
+                href="/projects"
+              />
+            </div>
+          )}
 
           <Card
             className={
@@ -404,21 +473,32 @@ export default function DashboardPage() {
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between">
                     <div>
-                      <CardTitle className="text-base">Current Projects</CardTitle>
+                      <CardTitle className="text-base">
+                        {isDeveloperView ? "My Assigned Projects" : "Current Projects"}
+                      </CardTitle>
                       <CardDescription>
-                        Live weighted task progress, PM/SM assignments, and delivery deadlines
+                        {isDeveloperView
+                          ? "Your active project assignments, weighted task progress, and deadlines"
+                          : "Live weighted task progress, PM/SM assignments, and delivery deadlines"}
                       </CardDescription>
                     </div>
-                    <Link href="/projects" className="text-xs font-medium text-primary hover:underline">
-                      View all projects →
+                    <Link
+                      href={isDeveloperView ? "/projects/my-projects" : "/projects"}
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      {isDeveloperView ? "My projects →" : "View all projects →"}
                     </Link>
                   </div>
                 </CardHeader>
                 <CardContent>
                   {data.currentProjects.length === 0 ? (
                     <EmptyState
-                      title="No active projects"
-                      description="Confirmed deals can be launched by a Project Assigner to create tracked projects."
+                      title={isDeveloperView ? "No active assigned projects" : "No active projects"}
+                      description={
+                        isDeveloperView
+                          ? "Projects assigned to you by a Project Manager will appear here."
+                          : "Confirmed deals can be launched by a Project Assigner to create tracked projects."
+                      }
                     />
                   ) : (
                     <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -529,7 +609,13 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div
+            className={
+              data.capabilities.canViewHandovers && !isDeveloperView
+                ? "grid grid-cols-1 gap-6 lg:grid-cols-3"
+                : "grid grid-cols-1 gap-6 lg:grid-cols-2"
+            }
+          >
             <Card>
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">Upcoming &amp; Overdue Deadlines</CardTitle>
@@ -571,46 +657,44 @@ export default function DashboardPage() {
               </CardContent>
             </Card>
 
-            <Card>
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-base">Recent Shift Handovers</CardTitle>
-                  {data.capabilities.canViewHandovers ? (
+            {data.capabilities.canViewHandovers && !isDeveloperView ? (
+              <Card>
+                <CardHeader className="pb-3">
+                  <div className="flex items-center justify-between">
+                    <CardTitle className="text-base">Recent Shift Handovers</CardTitle>
                     <Link href="/handovers" className="text-xs font-medium text-primary hover:underline">
                       All →
                     </Link>
-                  ) : null}
-                </div>
-                <CardDescription>Sales continuity transitions</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-2.5 text-xs">
-                {!data.capabilities.canViewHandovers ? (
-                  <p className="text-muted-foreground">Shift handover feed is scoped to sales operations.</p>
-                ) : data.recentHandovers.length === 0 ? (
-                  <p className="text-muted-foreground">No recent shift handovers.</p>
-                ) : (
-                  data.recentHandovers.map((h) => (
-                    <Link
-                      key={h.id}
-                      href={`/handovers/${h.id}`}
-                      className="block space-y-1 rounded-md border p-2.5 hover:bg-muted/40"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-semibold text-primary">
-                          {h.handoverCode} · {h.projectCode}
-                        </span>
-                        <StatusBadge status={h.status} />
-                      </div>
-                      <div className="flex items-center gap-1 text-muted-foreground">
-                        <span>{h.outgoingName}</span>
-                        <ArrowLeftRightIcon className="size-3" />
-                        <span>{h.incomingName}</span>
-                      </div>
-                    </Link>
-                  ))
-                )}
-              </CardContent>
-            </Card>
+                  </div>
+                  <CardDescription>Sales continuity transitions</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-2.5 text-xs">
+                  {data.recentHandovers.length === 0 ? (
+                    <p className="text-muted-foreground">No recent shift handovers.</p>
+                  ) : (
+                    data.recentHandovers.map((h) => (
+                      <Link
+                        key={h.id}
+                        href={`/handovers/${h.id}`}
+                        className="block space-y-1 rounded-md border p-2.5 hover:bg-muted/40"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-semibold text-primary">
+                            {h.handoverCode} · {h.projectCode}
+                          </span>
+                          <StatusBadge status={h.status} />
+                        </div>
+                        <div className="flex items-center gap-1 text-muted-foreground">
+                          <span>{h.outgoingName}</span>
+                          <ArrowLeftRightIcon className="size-3" />
+                          <span>{h.incomingName}</span>
+                        </div>
+                      </Link>
+                    ))
+                  )}
+                </CardContent>
+              </Card>
+            ) : null}
 
             <Card>
               <CardHeader className="pb-3">

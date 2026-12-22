@@ -4,6 +4,7 @@ export {
   CLIENT_TYPE_LABELS,
   DEAL_STATUS_LABELS,
   getAllowedNextQueryStatuses,
+  isProfileTrackedLeadSource,
   isValidProposalStatusTransition,
   isValidQueryStatusTransition,
   PROPOSAL_STATUS_LABELS,
@@ -28,6 +29,7 @@ export {
   updateClientContactInputSchema,
   updateClientSchema,
   updateQuerySchema,
+  updateQuerySourceProfileSchema,
   type AssignQuerySalesInput,
   type ClientListQueryInput,
   type CreateClientContactInput,
@@ -38,6 +40,7 @@ export {
   type UpdateClientContactInput,
   type UpdateClientInput,
   type UpdateQueryInput,
+  type UpdateQuerySourceProfileInput,
 } from "./validators/crm.validators";
 
 export type {
@@ -49,6 +52,7 @@ export type {
   QueryDetailDto,
   QueryMetadataDto,
   QueryNegotiationDto,
+  QuerySourceProfileStatDto,
   QuerySummaryDto,
 } from "./types/crm.types";
 

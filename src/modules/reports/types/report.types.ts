@@ -48,6 +48,41 @@ export interface LeadSourcePerformanceRow {
   queriesCount: number;
   qualifiedCount: number;
   confirmedDealsCount: number;
+  projectsLaunchedCount?: number;
+  confirmedBudget: number;
+  operationalConversionPercent: number | null;
+  cohortConversionPercent: number | null;
+}
+
+export interface LeadSourceProjectBreakdownRow {
+  leadSourceId: string;
+  leadSourceName: string;
+  totalProjects: number;
+  launchedInPeriod: number;
+  activeProjects: number;
+  deliveredProjects: number;
+  totalBudget: number;
+}
+
+export interface LeadSourceProfileProjectBreakdownRow {
+  leadSourceId: string;
+  leadSourceName: string;
+  profileName: string;
+  totalProjects: number;
+  launchedInPeriod: number;
+  activeProjects: number;
+  deliveredProjects: number;
+  totalBudget: number;
+}
+
+export interface LeadSourceProfileRow {
+  leadSourceId: string;
+  leadSourceName: string;
+  profileName: string;
+  queriesCount: number;
+  qualifiedCount: number;
+  confirmedDealsCount: number;
+  projectsLaunchedCount: number;
   confirmedBudget: number;
   operationalConversionPercent: number | null;
   cohortConversionPercent: number | null;
@@ -159,6 +194,7 @@ export interface SalesCrmReportDto {
   };
   byStatus: Array<{ status: string; count: number }>;
   byLeadSource: LeadSourcePerformanceRow[];
+  byLeadSourceProfile?: LeadSourceProfileRow[];
   byService: ServicePerformanceRow[];
   bySalesMember: Array<{
     employeeId: string;
@@ -218,6 +254,8 @@ export interface ProjectDeliveryReportDto {
     scopeChangesApprovedInPeriod: number;
   };
   byStatus: Array<{ status: ProjectStatus; count: number }>;
+  byLeadSource?: LeadSourceProjectBreakdownRow[];
+  byLeadSourceProfile?: LeadSourceProfileProjectBreakdownRow[];
   byService: ServicePerformanceRow[];
   byProjectManager: Array<{
     employeeId: string;
@@ -263,6 +301,8 @@ export interface ProjectDeliveryReportDto {
     launchDate: string;
     deliveredAt: string | null;
     isOverdue: boolean;
+    leadSourceName?: string | null;
+    sourceProfileName?: string | null;
   }>;
 }
 
@@ -432,6 +472,8 @@ export interface AgencyDashboardDto {
     projectsDelivered: number;
     projectsOnHold: number;
     pendingTasks: number;
+    tasksInReview?: number;
+    tasksCompleted?: number;
     overdueTasks: number;
     overdueMilestones: number;
     activeClientQueries: number | null;

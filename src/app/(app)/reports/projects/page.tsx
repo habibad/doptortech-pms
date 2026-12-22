@@ -13,7 +13,7 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate } from "@/lib/utils";
 import {
   formatPctOrNa,
   getDefaultMonthKey,
@@ -252,6 +252,84 @@ export default function ProjectReportsPage() {
             </Card>
           </div>
 
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Projects by Lead Source</CardTitle>
+                <CardDescription>
+                  Total portfolio and period-launched projects attributed to each acquisition source
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2 text-xs">
+                {(report.byLeadSource ?? []).length === 0 ? (
+                  <p className="text-muted-foreground">No lead source attribution recorded.</p>
+                ) : (
+                  (report.byLeadSource ?? []).map((ls) => (
+                    <div key={ls.leadSourceId} className="rounded border p-2.5">
+                      <div className="flex justify-between font-semibold">
+                        <span>{ls.leadSourceName}</span>
+                        <span>{formatCurrency(ls.totalBudget, report.window.currency)}</span>
+                      </div>
+                      <div className="mt-1 text-muted-foreground">
+                        {ls.totalProjects} total projects ({ls.launchedInPeriod} launched in period) ·{" "}
+                        {ls.activeProjects} active · {ls.deliveredProjects} delivered
+                      </div>
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Fiverr &amp; Upwork Profile Project Statistics</CardTitle>
+                <CardDescription>
+                  How many projects came from each Fiverr or Upwork profile across the portfolio
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="overflow-x-auto">
+                {(report.byLeadSourceProfile ?? []).length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No Fiverr or Upwork projects recorded yet.
+                  </p>
+                ) : (
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b text-muted-foreground">
+                      <tr>
+                        <th className="py-2 pr-3">Source</th>
+                        <th className="py-2 pr-3">Profile Name</th>
+                        <th className="py-2 pr-3">Projects</th>
+                        <th className="py-2 pr-3">In Period</th>
+                        <th className="py-2 pr-3">Active / Deliv.</th>
+                        <th className="py-2">Budget</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {(report.byLeadSourceProfile ?? []).map((row) => (
+                        <tr key={`${row.leadSourceId}:${row.profileName}`}>
+                          <td className="py-2 pr-3">
+                            <Badge variant="outline">{row.leadSourceName}</Badge>
+                          </td>
+                          <td className="py-2 pr-3 font-medium">{row.profileName}</td>
+                          <td className="py-2 pr-3 font-semibold tabular-nums">
+                            {row.totalProjects}
+                          </td>
+                          <td className="py-2 pr-3 tabular-nums">{row.launchedInPeriod}</td>
+                          <td className="py-2 pr-3 tabular-nums">
+                            {row.activeProjects} / {row.deliveredProjects}
+                          </td>
+                          <td className="py-2 font-semibold tabular-nums">
+                            {formatCurrency(row.totalBudget, report.window.currency)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+
           <Card>
             <CardHeader>
               <CardTitle className="text-base">
@@ -278,6 +356,9 @@ export default function ProjectReportsPage() {
                       <div className="text-sm font-medium">{p.title}</div>
                       <div className="text-xs text-muted-foreground">
                         {p.clientName} · PM: {p.projectManagerName}
+                        {p.leadSourceName
+                          ? ` · ${p.leadSourceName}${p.sourceProfileName ? ` (${p.sourceProfileName})` : ""}`
+                          : ""}
                       </div>
                     </div>
                     <div className="md:col-span-2">

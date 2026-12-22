@@ -105,6 +105,7 @@ export interface QuerySummaryDto {
     id: string;
     name: string;
   };
+  sourceProfileName: string | null;
   services: Array<{
     id: string;
     name: string;
@@ -216,8 +217,18 @@ export interface QueryDetailDto extends QuerySummaryDto {
   }>;
 }
 
+export interface QuerySourceProfileStatDto {
+  leadSourceId: string;
+  leadSourceName: string;
+  profileName: string;
+  queriesCount: number;
+  confirmedDealsCount: number;
+  projectsCount: number;
+}
+
 export interface QueryMetadataDto {
   leadSources: Array<{ id: string; name: string }>;
+  sourceProfiles: QuerySourceProfileStatDto[];
   services: Array<{ id: string; name: string; description: string | null }>;
   clients: Array<{
     id: string;

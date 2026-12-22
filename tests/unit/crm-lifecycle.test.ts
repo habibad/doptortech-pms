@@ -5,6 +5,7 @@ import {
   createClientSchema,
   createQuerySchema,
   getAllowedNextQueryStatuses,
+  isProfileTrackedLeadSource,
   isValidProposalStatusTransition,
   isValidQueryStatusTransition,
 } from "@/modules/clients";
@@ -33,6 +34,10 @@ describe("CRM & Sales Lifecycle and Zod Validators", () => {
     ).toBe(true);
 
     expect(getAllowedNextQueryStatuses("WON")).toEqual([]);
+    expect(isProfileTrackedLeadSource("Fiverr")).toBe(true);
+    expect(isProfileTrackedLeadSource("upwork")).toBe(true);
+    expect(isProfileTrackedLeadSource("LinkedIn")).toBe(false);
+    expect(isProfileTrackedLeadSource(null)).toBe(false);
   });
 
   it("enforces deterministic proposal status transitions", () => {

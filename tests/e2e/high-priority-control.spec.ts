@@ -77,8 +77,13 @@ test.describe("High Priority Escalation, Developer Acknowledgement, Dashboard Bl
     // PM does NOT see Resolve High Priority button
     await expect(page.getByRole("button", { name: "Resolve High Priority" })).toHaveCount(0);
 
-    // 2. Developer sees the project in Dashboard Active High Priority Projects block & acknowledges
+    // 2. Developer sees logical Developer Workspace Dashboard, Active High Priority Projects block & acknowledges
     await switchSignedInUser(page, devUser);
+    await expect(page.getByRole("heading", { name: "Developer Workspace Dashboard" })).toBeVisible();
+    await expect(page.getByText("My Active Projects")).toBeVisible();
+    await expect(page.getByText("Projects Delivered")).toHaveCount(0);
+    await expect(page.getByText("Active Client Queries")).toHaveCount(0);
+    await expect(page.getByText("Recent Shift Handovers")).toHaveCount(0);
     const devHpCard = page
       .locator('[data-slot="card"]')
       .filter({ hasText: "Active High Priority Projects" })

@@ -39,6 +39,7 @@ import type { ClientType } from "@/generated/prisma/enums";
 import { useEffectiveCapabilities } from "@/hooks/use-effective-capabilities";
 import {
   ALL_QUERY_STATUSES,
+  isProfileTrackedLeadSource,
   QUERY_STATUS_LABELS,
   type QueryMetadataDto,
   type QuerySummaryDto,
@@ -69,6 +70,7 @@ export function QueriesListView() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [sourceFilter, setSourceFilter] = useState<string>("ALL");
+  const [profileFilter, setProfileFilter] = useState<string>("");
   const [page, setPage] = useState(1);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -90,6 +92,7 @@ export function QueriesListView() {
   const [newContactPhone, setNewContactPhone] = useState("");
 
   const [leadSourceId, setLeadSourceId] = useState("");
+  const [sourceProfileName, setSourceProfileName] = useState("");
   const [subject, setSubject] = useState("");
   const [requirements, setRequirements] = useState("");
   const [estimatedBudget, setEstimatedBudget] = useState("20000");
@@ -165,6 +168,7 @@ export function QueriesListView() {
         if (search.trim()) params.set("search", search.trim());
         if (statusFilter !== "ALL") params.set("status", statusFilter);
         if (sourceFilter !== "ALL") params.set("leadSourceId", sourceFilter);
+        if (profileFilter) params.set("sourceProfileName", profileFilter);
 
         const res = await fetch(`/api/queries?${params.toString()}`, { cache: "no-store" });
         const payload = (await res.json()) as QueriesApiResponse;
@@ -188,10 +192,15 @@ export function QueriesListView() {
     return () => {
       cancelled = true;
     };
-  }, [page, search, statusFilter, sourceFilter, reloadNonce]);
+  }, [page, search, statusFilter, sourceFilter, profileFilter, reloadNonce]);
 
   const effectiveClientId = clientId || metadata?.clients[0]?.id || "";
   const effectiveLeadSourceId = leadSourceId || metadata?.leadSources[0]?.id || "";
+  const selectedLeadSource = metadata?.leadSources.find((s) => s.id === effectiveLeadSourceId);
+  const requiresProfileName = isProfileTrackedLeadSource(selectedLeadSource?.name);
+  const profileSuggestions = (metadata?.sourceProfiles ?? []).filter(
+    (p) => p.leadSourceId === effectiveLeadSourceId,
+  );
   const effectiveServiceIds =
     selectedServiceIds.length > 0
       ? selectedServiceIds
@@ -203,6 +212,7 @@ export function QueriesListView() {
   function openCreateDialog(preferredClientId?: string) {
     setFormError(null);
     setSubject("");
+    setSourceProfileName("");
     setRequirements("");
     setEstimatedBudget("20000");
     setCurrency("USD");
@@ -261,6 +271,13 @@ export function QueriesListView() {
       }
     }
 
+    if (requiresProfileName && sourceProfileName.trim().length < 2) {
+      setFormError(
+        `Profile Name is required when Lead Source is ${selectedLeadSource?.name ?? "Fiverr / Upwork"}.`,
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
       let targetClientId = effectiveClientId;
@@ -308,6 +325,7 @@ export function QueriesListView() {
           clientId: targetClientId,
           clientContactId: targetContactId,
           leadSourceId: effectiveLeadSourceId,
+          sourceProfileName: requiresProfileName ? sourceProfileName.trim() : null,
           subject,
           requirements,
           estimatedBudget: Number(estimatedBudget) || 0,
@@ -375,7 +393,11 @@ export function QueriesListView() {
     }
   }
 
-  const hasFilters = search.trim().length > 0 || statusFilter !== "ALL" || sourceFilter !== "ALL";
+  const hasFilters =
+    search.trim().length > 0 ||
+    statusFilter !== "ALL" ||
+    sourceFilter !== "ALL" ||
+    profileFilter !== "";
 
   return (
     <PageContainer>
@@ -434,6 +456,7 @@ export function QueriesListView() {
           value={sourceFilter}
           onChange={(e) => {
             setSourceFilter(e.target.value);
+            setProfileFilter("");
             setPage(1);
           }}
           className={SELECT_CLS}
@@ -445,6 +468,24 @@ export function QueriesListView() {
             </option>
           ))}
         </select>
+        {(metadata?.sourceProfiles ?? []).length > 0 ? (
+          <select
+            aria-label="Filter by source profile"
+            value={profileFilter}
+            onChange={(e) => {
+              setProfileFilter(e.target.value);
+              setPage(1);
+            }}
+            className={SELECT_CLS}
+          >
+            <option value="">All Fiverr / Upwork Profiles</option>
+            {(metadata?.sourceProfiles ?? []).map((sp) => (
+              <option key={`${sp.leadSourceId}:${sp.profileName}`} value={sp.profileName}>
+                {sp.leadSourceName}: {sp.profileName} ({sp.queriesCount})
+              </option>
+            ))}
+          </select>
+        ) : null}
         {hasFilters ? (
           <Button
             size="sm"
@@ -453,6 +494,7 @@ export function QueriesListView() {
               setSearch("");
               setStatusFilter("ALL");
               setSourceFilter("ALL");
+              setProfileFilter("");
               setPage(1);
             }}
           >
@@ -460,6 +502,50 @@ export function QueriesListView() {
           </Button>
         ) : null}
       </FilterToolbar>
+
+      {(metadata?.sourceProfiles ?? []).length > 0 ? (
+        <div className="mb-4 flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2.5 text-xs">
+          <span className="font-semibold text-muted-foreground">
+            Fiverr / Upwork Profiles:
+          </span>
+          {metadata!.sourceProfiles.map((sp) => {
+            const active =
+              profileFilter.toLowerCase() === sp.profileName.toLowerCase() &&
+              (sourceFilter === "ALL" || sourceFilter === sp.leadSourceId);
+            return (
+              <button
+                key={`${sp.leadSourceId}:${sp.profileName}`}
+                type="button"
+                onClick={() => {
+                  if (active) {
+                    setProfileFilter("");
+                    setSourceFilter("ALL");
+                  } else {
+                    setSourceFilter(sp.leadSourceId);
+                    setProfileFilter(sp.profileName);
+                  }
+                  setPage(1);
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-left transition ${
+                  active
+                    ? "border-primary bg-primary/10 font-semibold text-primary"
+                    : "bg-background hover:bg-muted/60"
+                }`}
+              >
+                <span className="font-medium">
+                  {sp.leadSourceName} · {sp.profileName}
+                </span>
+                <Badge variant="secondary" className="text-[10px] tabular-nums">
+                  {sp.queriesCount} queries
+                </Badge>
+                <Badge variant="outline" className="text-[10px] tabular-nums">
+                  {sp.confirmedDealsCount} deals · {sp.projectsCount} proj
+                </Badge>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {errorMessage ? (
         <div className="flex items-center justify-between rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
@@ -489,6 +575,7 @@ export function QueriesListView() {
                   setSearch("");
                   setStatusFilter("ALL");
                   setSourceFilter("ALL");
+                  setProfileFilter("");
                   setPage(1);
                 }}
               >
@@ -566,7 +653,12 @@ export function QueriesListView() {
                           </div>
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          {row.leadSource.name}
+                          <div>{row.leadSource.name}</div>
+                          {row.sourceProfileName ? (
+                            <div className="mt-0.5 font-medium text-primary">
+                              Profile: {row.sourceProfileName}
+                            </div>
+                          ) : null}
                         </TableCell>
                         <TableCell className="font-semibold tabular-nums">
                           {formatCurrency(Number(row.estimatedBudget), row.currency)}
@@ -811,7 +903,14 @@ export function QueriesListView() {
                   id="q-source"
                   required
                   value={effectiveLeadSourceId}
-                  onChange={(e) => setLeadSourceId(e.target.value)}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setLeadSourceId(nextId);
+                    const nextSource = metadata?.leadSources.find((s) => s.id === nextId);
+                    if (!isProfileTrackedLeadSource(nextSource?.name)) {
+                      setSourceProfileName("");
+                    }
+                  }}
                   className={`w-full ${SELECT_CLS}`}
                 >
                   {(metadata?.leadSources ?? []).map((src) => (
@@ -821,6 +920,28 @@ export function QueriesListView() {
                   ))}
                 </select>
               </div>
+              {requiresProfileName ? (
+                <div className="space-y-1.5">
+                  <Label htmlFor="q-profile-name">
+                    {selectedLeadSource?.name} Profile Name *
+                  </Label>
+                  <Input
+                    id="q-profile-name"
+                    required
+                    list="create-query-profile-suggestions"
+                    value={sourceProfileName}
+                    onChange={(e) => setSourceProfileName(e.target.value)}
+                    placeholder={`e.g., DoptorTech ${selectedLeadSource?.name ?? "Agency"} Profile`}
+                  />
+                  {profileSuggestions.length > 0 ? (
+                    <datalist id="create-query-profile-suggestions">
+                      {profileSuggestions.map((sp) => (
+                        <option key={sp.profileName} value={sp.profileName} />
+                      ))}
+                    </datalist>
+                  ) : null}
+                </div>
+              ) : null}
               <div className="grid grid-cols-3 gap-2">
                 <div className="col-span-2 space-y-1.5">
                   <Label htmlFor="q-budget">Est. Budget</Label>

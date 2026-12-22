@@ -576,21 +576,22 @@ model Service {
 // ============================================================================
 
 model ClientQuery {
-  id              String      @id @default(uuid()) @db.Uuid
-  queryCode       String      @unique @map("query_code") @db.VarChar(32)
-  clientId        String      @map("client_id") @db.Uuid
-  clientContactId String?     @map("client_contact_id") @db.Uuid
-  leadSourceId    String      @map("lead_source_id") @db.Uuid
-  subject         String      @db.VarChar(255)
-  requirements    String      @db.Text
-  estimatedBudget Decimal     @map("estimated_budget") @db.Decimal(14, 2)
-  currency        String      @default("USD") @db.VarChar(3)
-  status          QueryStatus @default(NEW)
-  receivedAt      DateTime    @map("received_at") @db.Timestamptz(6)
-  qualifiedAt     DateTime?   @map("qualified_at") @db.Timestamptz(6)
-  nextFollowUpAt  DateTime?   @map("next_followup_at") @db.Timestamptz(6)
-  createdAt       DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt       DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                String      @id @default(uuid()) @db.Uuid
+  queryCode         String      @unique @map("query_code") @db.VarChar(32)
+  clientId          String      @map("client_id") @db.Uuid
+  clientContactId   String?     @map("client_contact_id") @db.Uuid
+  leadSourceId      String      @map("lead_source_id") @db.Uuid
+  sourceProfileName String?     @map("source_profile_name") @db.VarChar(120)
+  subject           String      @db.VarChar(255)
+  requirements      String      @db.Text
+  estimatedBudget   Decimal     @map("estimated_budget") @db.Decimal(14, 2)
+  currency          String      @default("USD") @db.VarChar(3)
+  status            QueryStatus @default(NEW)
+  receivedAt        DateTime    @map("received_at") @db.Timestamptz(6)
+  qualifiedAt       DateTime?   @map("qualified_at") @db.Timestamptz(6)
+  nextFollowUpAt    DateTime?   @map("next_followup_at") @db.Timestamptz(6)
+  createdAt         DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime    @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   client             Client              @relation(fields: [clientId], references: [id], onDelete: Restrict)
   clientContact      ClientContact?      @relation(fields: [clientContactId], references: [id], onDelete: SetNull)
@@ -604,6 +605,7 @@ model ClientQuery {
   clientInteractions ClientInteraction[]
 
   @@index([clientId])
+  @@index([leadSourceId, sourceProfileName])
   @@index([status, receivedAt(sort: Desc)])
   @@index([receivedAt])
   @@index([qualifiedAt])

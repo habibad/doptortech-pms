@@ -114,3 +114,13 @@ export function isValidProposalStatusTransition(
   if (fromStatus === toStatus) return false;
   return PROPOSAL_STATUS_TRANSITIONS[fromStatus].includes(toStatus);
 }
+
+const PROFILE_TRACKED_SOURCES = new Set(["fiverr", "upwork"]);
+
+/**
+ * Lead sources (Fiverr, Upwork) where a specific marketplace profile name is tracked per query.
+ */
+export function isProfileTrackedLeadSource(leadSourceName?: string | null): boolean {
+  if (!leadSourceName) return false;
+  return PROFILE_TRACKED_SOURCES.has(leadSourceName.trim().toLowerCase());
+}

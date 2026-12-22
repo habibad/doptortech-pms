@@ -15,8 +15,10 @@ import {
   createQuery,
   getQueryById,
   getQueryMetadata,
+  listQueries,
   transitionQueryStatus,
   updateQuery,
+  updateQuerySourceProfile,
 } from "@/modules/clients/services/query.service";
 import { createSalesActivity } from "@/modules/sales/services/activity.service";
 import { convertQueryToDeal, getDealById } from "@/modules/sales/services/deal.service";
@@ -232,11 +234,14 @@ describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
     const serviceA = meta.services[0]!;
     const serviceB = meta.services[1] ?? meta.services[0]!;
 
-    // 1. Create Query
+    const profileLabel = `DoptorTech Upwork ${randomUUID().slice(0, 4)}`;
+
+    // 1. Create Query with tracked Upwork profile name
     const query = await createQuery(prisma, salesACtx, {
       clientId: client.id,
       clientContactId: client.contacts[0]!.id,
       leadSourceId: leadSource.id,
+      sourceProfileName: profileLabel,
       subject: "Real-Time Telemetry SaaS Platform",
       requirements: "Multi-tenant Next.js dashboard with PostgreSQL reporting.",
       estimatedBudget: 35000,
@@ -245,6 +250,12 @@ describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
     });
     createdQueryIds.push(query.id);
     expect(query.status).toBe("NEW");
+    expect(query.sourceProfileName).toBe(profileLabel);
+
+    const byProfileList = await listQueries(prisma, smCtx, {
+      sourceProfileName: profileLabel,
+    });
+    expect(byProfileList.items.some((item) => item.id === query.id)).toBe(true);
 
     // 2. Sales Member cannot assign queries (requires queries:assign)
     await expect(
@@ -387,11 +398,24 @@ describe("Stage 2.4A PostgreSQL CRM & Sales Pipeline Integration", () => {
     expect(deal.status).toBe("CONFIRMED");
     expect(deal.confirmedBudget).toBe("32500");
 
-    // Query became WON & Client became ACTIVE
+    // Query became WON & Client became ACTIVE; metadata tracks profile job counts
     const wonQuery = await getQueryById(prisma, smCtx, query.id);
     expect(wonQuery.status).toBe("WON");
     const updatedClient = await getClientById(prisma, smCtx, client.id);
     expect(updatedClient.status).toBe("ACTIVE");
+    const postDealMeta = await getQueryMetadata(prisma, smCtx);
+    const trackedProfile = postDealMeta.sourceProfiles.find(
+      (p) => p.profileName === profileLabel,
+    );
+    expect(trackedProfile).toBeDefined();
+    expect(trackedProfile?.queriesCount).toBe(1);
+    expect(trackedProfile?.confirmedDealsCount).toBe(1);
+
+    // Even after WON/Deal conversion, sales can safely re-tag Fiverr/Upwork profile attribution without touching commercials
+    const retagged = await updateQuerySourceProfile(prisma, smCtx, query.id, {
+      sourceProfileName: `${profileLabel} Pro`,
+    });
+    expect(retagged.sourceProfileName).toBe(`${profileLabel} Pro`);
 
     // Duplicate conversion prevented cleanly, and creating proposals after a Deal exists is blocked
     await expect(

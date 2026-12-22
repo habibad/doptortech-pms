@@ -292,7 +292,12 @@ export function ProjectsDirectoryView({
                     </div>
                   </div>
                   <CardTitle className="line-clamp-1 text-base">{p.title}</CardTitle>
-                  <div className="text-xs text-muted-foreground">{p.client.companyName}</div>
+                  <div className="text-xs text-muted-foreground">
+                    {p.client.companyName}
+                    {p.leadSourceName
+                      ? ` · ${p.leadSourceName}${p.sourceProfileName ? ` (${p.sourceProfileName})` : ""}`
+                      : ""}
+                  </div>
                 </CardHeader>
                 <CardContent className="space-y-3 text-xs">
                   <ProgressIndicator value={progress} />
@@ -355,6 +360,9 @@ export function ProjectsDirectoryView({
                           <div className="font-medium">{p.client.companyName}</div>
                           <div className="font-mono text-[11px] text-muted-foreground">
                             {p.deal.dealCode}
+                            {p.leadSourceName
+                              ? ` · ${p.leadSourceName}${p.sourceProfileName ? ` (${p.sourceProfileName})` : ""}`
+                              : ""}
                           </div>
                         </TableCell>
                         <TableCell className="text-xs">

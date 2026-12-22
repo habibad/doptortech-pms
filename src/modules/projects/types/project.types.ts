@@ -165,6 +165,8 @@ export interface ProjectSummaryDto {
     status: DealStatus;
     queryId: string;
   };
+  leadSourceName?: string | null;
+  sourceProfileName?: string | null;
   services: Array<{
     id: string;
     serviceId: string;

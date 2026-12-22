@@ -45,6 +45,12 @@ export const PROJECT_SUMMARY_SELECT = {
       dealCode: true,
       status: true,
       queryId: true,
+      query: {
+        select: {
+          sourceProfileName: true,
+          leadSource: { select: { name: true } },
+        },
+      },
     },
   },
   services: {
@@ -159,6 +165,8 @@ export const PROJECT_DETAIL_SELECT = {
           id: true,
           queryCode: true,
           subject: true,
+          sourceProfileName: true,
+          leadSource: { select: { name: true } },
         },
       },
       acceptedProposal: {

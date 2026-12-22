@@ -102,6 +102,8 @@ function applySetCookie(response: Response) {
 
 describe("Stage 2.4F Monthly Reports, Analytics, Versioning & Final RBAC Integration", () => {
   let prisma: PrismaClient;
+  const originalSmtpHost = process.env.SMTP_HOST;
+  const originalSmtpFrom = process.env.SMTP_FROM;
   const createdUserIds: string[] = [];
   const createdClientIds: string[] = [];
   const createdQueryIds: string[] = [];
@@ -345,11 +347,17 @@ describe("Stage 2.4F Monthly Reports, Analytics, Versioning & Final RBAC Integra
   }
 
   beforeAll(async () => {
+    delete process.env.SMTP_HOST;
+    delete process.env.SMTP_FROM;
     prisma = createPrismaClient(requireDatabaseUrl());
     await cleanupStageFTestData();
   }, 60_000);
 
   afterAll(async () => {
+    if (originalSmtpHost === undefined) delete process.env.SMTP_HOST;
+    else process.env.SMTP_HOST = originalSmtpHost;
+    if (originalSmtpFrom === undefined) delete process.env.SMTP_FROM;
+    else process.env.SMTP_FROM = originalSmtpFrom;
     await cleanupStageFTestData();
     await prisma.$disconnect();
   }, 60_000);
@@ -662,6 +670,12 @@ describe("Stage 2.4F Monthly Reports, Analytics, Versioning & Final RBAC Integra
       ],
     });
     await approveCancellation(prisma, adminCtx, canCase.id, { approvedRefundAmount: 500 });
+    const cancelledProjectNow = await prisma.project.findUniqueOrThrow({
+      where: { id: projCancel.id },
+      select: { status: true, cancelledAt: true },
+    });
+    expect(cancelledProjectNow.status).toBe("CANCELLED");
+    expect(cancelledProjectNow.cancelledAt).not.toBeNull();
     await prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`SET LOCAL session_replication_role = 'replica'`);
       await tx.projectCancellation.update({
@@ -805,7 +819,11 @@ describe("Stage 2.4F Monthly Reports, Analytics, Versioning & Final RBAC Integra
       timezone: "Asia/Dhaka",
     });
     expect(projReport.summary.projectsDeliveredInPeriod).toBe(1);
+    expect(projReport.summary.projectsCancelledInPeriod).toBe(1);
     expect(projReport.summary.taskCompletedPendingDeliveryCount).toBeGreaterThanOrEqual(1);
+    expect((projReport.byLeadSource ?? []).length).toBeGreaterThanOrEqual(1);
+    const julyTrend = projReport.monthlyTrends.find((t) => t.monthKey === "2024-07");
+    expect(julyTrend?.cancelledCount).toBe(1);
 
     // 4. Assert Refund & Cancellation report excludes FAILED & REJECTED from processed total
     const canRefundReport = await getCancellationRefundReport(

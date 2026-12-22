@@ -95,6 +95,8 @@ function applySetCookie(response: Response) {
 
 describe("Stage 2.4E Cancellation, Responsibility, Refund & Developer KPI Integration", () => {
   let prisma: PrismaClient;
+  const originalSmtpHost = process.env.SMTP_HOST;
+  const originalSmtpFrom = process.env.SMTP_FROM;
   const createdUserIds: string[] = [];
   const createdClientIds: string[] = [];
   const createdQueryIds: string[] = [];
@@ -324,11 +326,17 @@ describe("Stage 2.4E Cancellation, Responsibility, Refund & Developer KPI Integr
   }
 
   beforeAll(async () => {
+    delete process.env.SMTP_HOST;
+    delete process.env.SMTP_FROM;
     prisma = createPrismaClient(requireDatabaseUrl());
     await cleanupStageETestData();
   }, 60_000);
 
   afterAll(async () => {
+    if (originalSmtpHost === undefined) delete process.env.SMTP_HOST;
+    else process.env.SMTP_HOST = originalSmtpHost;
+    if (originalSmtpFrom === undefined) delete process.env.SMTP_FROM;
+    else process.env.SMTP_FROM = originalSmtpFrom;
     await cleanupStageETestData();
     await prisma.$disconnect();
   }, 60_000);

@@ -34,18 +34,23 @@ import type {
   QueryMetadataDto,
   QuerySummaryDto,
 } from "../types/crm.types";
-import { isValidQueryStatusTransition } from "../validators/crm-lifecycle";
+import {
+  isProfileTrackedLeadSource,
+  isValidQueryStatusTransition,
+} from "../validators/crm-lifecycle";
 import {
   assignQuerySalesSchema,
   createQuerySchema,
   queryListQuerySchema,
   transitionQueryStatusSchema,
   updateQuerySchema,
+  updateQuerySourceProfileSchema,
   type AssignQuerySalesInput,
   type CreateQueryInput,
   type QueryListQueryInput,
   type TransitionQueryStatusInput,
   type UpdateQueryInput,
+  type UpdateQuerySourceProfileInput,
 } from "../validators/crm.validators";
 
 const SALES_ELIGIBLE_ROLES = new Set(["SALES_MEMBER", "SALES_MANAGER", "ADMIN_CEO"]);
@@ -74,6 +79,7 @@ export function toQuerySummaryDto(record: QuerySummaryRecord): QuerySummaryDto {
     client: record.client,
     clientContact: record.clientContact,
     leadSource: record.leadSource,
+    sourceProfileName: record.sourceProfileName ?? null,
     services: record.services.map((s) => s.service),
     activeAssignment: active
       ? {
@@ -119,6 +125,7 @@ export async function getQueryMetadata(
 
   return {
     leadSources: meta.leadSources,
+    sourceProfiles: meta.sourceProfiles,
     services: meta.services,
     clients: meta.clients,
     salesEmployees: meta.salesEmployees.map((emp) => ({
@@ -150,6 +157,7 @@ export async function listQueries(
     search: query.search,
     status: query.status,
     leadSourceId: query.leadSourceId,
+    sourceProfileName: query.sourceProfileName,
     clientId: query.clientId,
     assignedEmployeeId: query.assignedEmployeeId,
     page: query.page,
@@ -312,6 +320,9 @@ export async function createQuery(
   }
 
   const receivedAt = input.receivedAt ?? new Date();
+  const normalizedProfileName = isProfileTrackedLeadSource(leadSource.name)
+    ? (input.sourceProfileName ?? null)
+    : null;
 
   let createdQueryId: string | null = null;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -324,6 +335,7 @@ export async function createQuery(
             clientId: client.id,
             clientContactId: input.clientContactId,
             leadSourceId: leadSource.id,
+            sourceProfileName: normalizedProfileName,
             subject: input.subject,
             requirements: input.requirements,
             estimatedBudget: input.estimatedBudget,
@@ -345,7 +357,7 @@ export async function createQuery(
             queryId: created.id,
             employeeId: ctx.actor.employeeId!,
             activityType: "QUERY_CREATED",
-            description: `Query ${created.queryCode} logged for ${client.companyName} via ${leadSource.name}.`,
+            description: `Query ${created.queryCode} logged for ${client.companyName} via ${leadSource.name}${normalizedProfileName ? ` (Profile: ${normalizedProfileName})` : ""}.`,
           },
         });
 
@@ -359,6 +371,7 @@ export async function createQuery(
             queryCode: created.queryCode,
             clientId: client.id,
             leadSource: leadSource.name,
+            sourceProfileName: normalizedProfileName,
             estimatedBudget: input.estimatedBudget,
             currency: input.currency,
             status: "NEW",
@@ -438,12 +451,19 @@ export async function updateQuery(
     throw new BadRequestError("Selected contact does not belong to this client.");
   }
 
+  const normalizedProfileName = isProfileTrackedLeadSource(leadSource.name)
+    ? (input.sourceProfileName !== undefined
+        ? input.sourceProfileName
+        : existing.sourceProfileName)
+    : null;
+
   await runInTransaction(db, async (tx) => {
     await tx.clientQuery.update({
       where: { id: queryId },
       data: {
         clientContactId: input.clientContactId,
         leadSourceId: leadSource.id,
+        sourceProfileName: normalizedProfileName,
         subject: input.subject,
         requirements: input.requirements,
         estimatedBudget: input.estimatedBudget,
@@ -462,7 +482,7 @@ export async function updateQuery(
         queryId,
         employeeId: ctx.actor.employeeId!,
         activityType: "QUERY_UPDATED",
-        description: `Updated query details (budget: ${input.estimatedBudget} ${input.currency}, services: ${validServices.map((s) => s.name).join(", ")}).`,
+        description: `Updated query details (source: ${leadSource.name}${normalizedProfileName ? ` / ${normalizedProfileName}` : ""}, budget: ${input.estimatedBudget} ${input.currency}, services: ${validServices.map((s) => s.name).join(", ")}).`,
       },
     });
 
@@ -477,13 +497,76 @@ export async function updateQuery(
         estimatedBudget: existing.estimatedBudget.toString(),
         currency: existing.currency,
         leadSourceId: existing.leadSourceId,
+        sourceProfileName: existing.sourceProfileName,
       },
       newValues: {
         subject: input.subject,
         estimatedBudget: input.estimatedBudget,
         currency: input.currency,
         leadSourceId: leadSource.id,
+        sourceProfileName: normalizedProfileName,
       },
+    });
+  });
+
+  const loaded = await findQueryDetailById(db, queryId);
+  if (!loaded) {
+    throw new NotFoundError("Updated query could not be loaded.");
+  }
+  return toQuerySummaryDto(loaded);
+}
+
+/**
+ * Updates only the Fiverr/Upwork `sourceProfileName` attribution on a query (including WON queries),
+ * without altering commercial terms, pricing, status, or linked deals.
+ */
+export async function updateQuerySourceProfile(
+  db: PrismaClient | DbClientLike,
+  ctx: ServiceContext,
+  rawQueryId: string,
+  rawInput: UpdateQuerySourceProfileInput,
+): Promise<QuerySummaryDto> {
+  const queryId = parseOrThrow(idSchema, rawQueryId);
+  await assertCanMutateQuery(db, ctx.actor, queryId, { ipAddress: ctx.ipAddress });
+
+  if (!ctx.actor.employeeId) {
+    throw new ForbiddenError("An active employee profile is required.");
+  }
+
+  const input = parseOrThrow(updateQuerySourceProfileSchema, rawInput);
+  const existing = await findQueryDetailById(db, queryId);
+  if (!existing) {
+    throw new NotFoundError("Client query not found.");
+  }
+  if (!isProfileTrackedLeadSource(existing.leadSource.name)) {
+    throw new BadRequestError(
+      `Profile attribution is only supported for Fiverr and Upwork queries (current source: ${existing.leadSource.name}).`,
+    );
+  }
+
+  await runInTransaction(db, async (tx) => {
+    await tx.clientQuery.update({
+      where: { id: queryId },
+      data: { sourceProfileName: input.sourceProfileName },
+    });
+
+    await tx.queryActivity.create({
+      data: {
+        queryId,
+        employeeId: ctx.actor.employeeId!,
+        activityType: "QUERY_UPDATED",
+        description: `Attributed ${existing.leadSource.name} profile: ${input.sourceProfileName}.`,
+      },
+    });
+
+    await writeSecurityAuditLog(tx, {
+      actorId: ctx.actor.userId,
+      entityType: "CLIENT_QUERY",
+      entityId: queryId,
+      action: "QUERY_SOURCE_PROFILE_UPDATED",
+      ipAddress: ctx.ipAddress,
+      oldValues: { sourceProfileName: existing.sourceProfileName },
+      newValues: { sourceProfileName: input.sourceProfileName },
     });
   });
 

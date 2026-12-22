@@ -13,6 +13,7 @@ export const QUERY_SUMMARY_SELECT = {
   clientId: true,
   clientContactId: true,
   leadSourceId: true,
+  sourceProfileName: true,
   subject: true,
   requirements: true,
   estimatedBudget: true,
@@ -110,6 +111,7 @@ export interface QueryListFilters {
   search?: string;
   status?: QueryStatus;
   leadSourceId?: string;
+  sourceProfileName?: string;
   clientId?: string;
   assignedEmployeeId?: string;
   page?: number;
@@ -131,6 +133,11 @@ export async function findPaginatedQueries(
   const conditions: Prisma.ClientQueryWhereInput[] = [];
   if (filters.status) conditions.push({ status: filters.status });
   if (filters.leadSourceId) conditions.push({ leadSourceId: filters.leadSourceId });
+  if (filters.sourceProfileName) {
+    conditions.push({
+      sourceProfileName: { equals: filters.sourceProfileName, mode: "insensitive" },
+    });
+  }
   if (filters.clientId) conditions.push({ clientId: filters.clientId });
   if (filters.assignedEmployeeId) {
     conditions.push({
@@ -151,6 +158,7 @@ export async function findPaginatedQueries(
         { queryCode: { contains: q, mode: "insensitive" } },
         { subject: { contains: q, mode: "insensitive" } },
         { requirements: { contains: q, mode: "insensitive" } },
+        { sourceProfileName: { contains: q, mode: "insensitive" } },
         { client: { companyName: { contains: q, mode: "insensitive" } } },
         { clientContact: { name: { contains: q, mode: "insensitive" } } },
       ],
@@ -327,11 +335,27 @@ export async function findQueryDetailById(db: DbClientLike, queryId: string) {
  * Lists active lead sources, active services, active clients, and eligible active Sales employees for CRM forms.
  */
 export async function findQueryMetadataOptions(db: DbClientLike) {
-  const [leadSources, services, clients, salesEmployees] = await Promise.all([
+  const [leadSources, profileRows, services, clients, salesEmployees] = await Promise.all([
     db.leadSource.findMany({
       where: { isActive: true },
       orderBy: [{ name: "asc" }],
       select: { id: true, name: true },
+    }),
+    db.clientQuery.findMany({
+      where: {
+        sourceProfileName: { not: null },
+      },
+      select: {
+        leadSourceId: true,
+        sourceProfileName: true,
+        leadSource: { select: { name: true } },
+        deal: {
+          select: {
+            status: true,
+            projects: { select: { id: true } },
+          },
+        },
+      },
     }),
     db.service.findMany({
       where: { isActive: true },
@@ -384,5 +408,48 @@ export async function findQueryMetadataOptions(db: DbClientLike) {
     }),
   ]);
 
-  return { leadSources, services, clients, salesEmployees };
+  const profileMap = new Map<
+    string,
+    {
+      leadSourceId: string;
+      leadSourceName: string;
+      profileName: string;
+      queriesCount: number;
+      confirmedDealsCount: number;
+      projectsCount: number;
+    }
+  >();
+
+  for (const row of profileRows) {
+    const trimmed = row.sourceProfileName?.trim();
+    if (!trimmed) continue;
+    const key = `${row.leadSourceId}:${trimmed.toLowerCase()}`;
+    const existing = profileMap.get(key) ?? {
+      leadSourceId: row.leadSourceId,
+      leadSourceName: row.leadSource.name,
+      profileName: trimmed,
+      queriesCount: 0,
+      confirmedDealsCount: 0,
+      projectsCount: 0,
+    };
+    existing.queriesCount += 1;
+    if (
+      row.deal &&
+      (row.deal.status === "CONFIRMED" ||
+        row.deal.status === "LAUNCHED" ||
+        row.deal.status === "PENDING_SCOPE")
+    ) {
+      existing.confirmedDealsCount += 1;
+    }
+    if (row.deal && row.deal.projects.length > 0) {
+      existing.projectsCount += row.deal.projects.length;
+    }
+    profileMap.set(key, existing);
+  }
+
+  const sourceProfiles = Array.from(profileMap.values()).sort(
+    (a, b) => b.queriesCount - a.queriesCount || a.profileName.localeCompare(b.profileName),
+  );
+
+  return { leadSources, sourceProfiles, services, clients, salesEmployees };
 }

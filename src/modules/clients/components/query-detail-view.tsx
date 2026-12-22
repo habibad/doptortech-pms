@@ -39,6 +39,7 @@ import { useEffectiveCapabilities } from "@/hooks/use-effective-capabilities";
 import {
   CLIENT_TYPE_LABELS,
   getAllowedNextQueryStatuses,
+  isProfileTrackedLeadSource,
   PROPOSAL_STATUS_LABELS,
   QUERY_STATUS_LABELS,
   type QueryDetailDto,
@@ -90,9 +91,14 @@ export function QueryDetailView({
   const [editBudget, setEditBudget] = useState("0");
   const [editCurrency, setEditCurrency] = useState("USD");
   const [editSourceId, setEditSourceId] = useState("");
+  const [editProfileName, setEditProfileName] = useState("");
   const [editContactId, setEditContactId] = useState("");
   const [editServiceIds, setEditServiceIds] = useState<string[]>([]);
   const [editFollowUp, setEditFollowUp] = useState("");
+
+  // Tag Profile dialog (supports WON Fiverr/Upwork queries too)
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profileInput, setProfileInput] = useState("");
 
   // Status transition dialog
   const [statusOpen, setStatusOpen] = useState(false);
@@ -199,6 +205,7 @@ export function QueryDetailView({
     setEditBudget(query.estimatedBudget);
     setEditCurrency(query.currency);
     setEditSourceId(query.leadSource.id);
+    setEditProfileName(query.sourceProfileName ?? "");
     setEditContactId(query.clientContact?.id ?? "");
     setEditServiceIds(query.services.map((s) => s.id));
     setEditFollowUp(query.nextFollowUpAt ? query.nextFollowUpAt.slice(0, 10) : "");
@@ -207,6 +214,14 @@ export function QueryDetailView({
 
   async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
+    const selectedEditSource = metadata?.leadSources.find((s) => s.id === editSourceId);
+    const editRequiresProfile = isProfileTrackedLeadSource(selectedEditSource?.name);
+    if (editRequiresProfile && editProfileName.trim().length < 2) {
+      setFormError(
+        `Profile Name is required when Lead Source is ${selectedEditSource?.name ?? "Fiverr / Upwork"}.`,
+      );
+      return;
+    }
     setSubmitting(true);
     setFormError(null);
     try {
@@ -216,6 +231,7 @@ export function QueryDetailView({
         body: JSON.stringify({
           clientContactId: editContactId || null,
           leadSourceId: editSourceId,
+          sourceProfileName: editRequiresProfile ? editProfileName.trim() : null,
           subject: editSubject,
           requirements: editRequirements,
           estimatedBudget: Number(editBudget) || 0,
@@ -234,6 +250,32 @@ export function QueryDetailView({
       refresh();
     } catch (err) {
       setFormError(err instanceof Error ? err.message : "Failed to update query.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSaveSourceProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!query) return;
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      const res = await fetch(`/api/queries/${queryId}/source-profile`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sourceProfileName: profileInput.trim() }),
+      });
+      const payload = (await res.json()) as { success: boolean; error?: { message?: string } };
+      if (!res.ok || !payload.success) {
+        setFormError(payload.error?.message ?? "Failed to update profile attribution.");
+        return;
+      }
+      toast.success(`${query.leadSource.name} profile updated.`);
+      setProfileOpen(false);
+      refresh();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : "Failed to update profile attribution.");
     } finally {
       setSubmitting(false);
     }
@@ -531,7 +573,7 @@ export function QueryDetailView({
 
       <PageHeader
         title={`${query.queryCode} — ${query.subject}`}
-        description={`Client: ${query.client.companyName} · Lead Source: ${query.leadSource.name}`}
+        description={`Client: ${query.client.companyName} · Lead Source: ${query.leadSource.name}${query.sourceProfileName ? ` (${query.sourceProfileName})` : ""}`}
         badge={<StatusBadge status={QUERY_STATUS_LABELS[query.status]} />}
         actions={
           <div className="flex flex-wrap gap-2">
@@ -658,6 +700,37 @@ export function QueryDetailView({
                     <div className="text-xs text-muted-foreground">Primary Contact</div>
                     <div className="font-medium">{query.clientContact?.name ?? "—"}</div>
                   </div>
+                  {isProfileTrackedLeadSource(query.leadSource.name) ? (
+                    <div>
+                      <div className="text-xs text-muted-foreground">
+                        {query.leadSource.name} Profile
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={
+                            query.sourceProfileName
+                              ? "font-medium text-primary"
+                              : "text-muted-foreground"
+                          }
+                        >
+                          {query.sourceProfileName ?? "Unspecified"}
+                        </span>
+                        {canMutateSales ? (
+                          <button
+                            type="button"
+                            className="text-[11px] font-medium text-primary hover:underline"
+                            onClick={() => {
+                              setFormError(null);
+                              setProfileInput(query.sourceProfileName ?? "");
+                              setProfileOpen(true);
+                            }}
+                          >
+                            {query.sourceProfileName ? "Change" : "Set Profile"}
+                          </button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
                 <div className="border-t pt-3">
                   <div className="mb-1 text-xs font-medium text-muted-foreground">
@@ -1055,7 +1128,14 @@ export function QueryDetailView({
                 <Label>Lead Source *</Label>
                 <select
                   value={editSourceId}
-                  onChange={(e) => setEditSourceId(e.target.value)}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setEditSourceId(nextId);
+                    const nextSrc = metadata?.leadSources.find((s) => s.id === nextId);
+                    if (!isProfileTrackedLeadSource(nextSrc?.name)) {
+                      setEditProfileName("");
+                    }
+                  }}
                   className={SELECT_CLS}
                 >
                   {(metadata?.leadSources ?? []).map((src) => (
@@ -1065,6 +1145,32 @@ export function QueryDetailView({
                   ))}
                 </select>
               </div>
+              {(() => {
+                const srcObj = metadata?.leadSources.find((s) => s.id === editSourceId);
+                if (!isProfileTrackedLeadSource(srcObj?.name)) return null;
+                const suggestions = (metadata?.sourceProfiles ?? []).filter(
+                  (p) => p.leadSourceId === editSourceId,
+                );
+                return (
+                  <div className="space-y-1 sm:col-span-2">
+                    <Label>{srcObj?.name} Profile Name *</Label>
+                    <Input
+                      required
+                      list="edit-query-profile-suggestions"
+                      value={editProfileName}
+                      onChange={(e) => setEditProfileName(e.target.value)}
+                      placeholder={`e.g., DoptorTech ${srcObj?.name ?? ""} Profile`}
+                    />
+                    {suggestions.length > 0 ? (
+                      <datalist id="edit-query-profile-suggestions">
+                        {suggestions.map((sp) => (
+                          <option key={sp.profileName} value={sp.profileName} />
+                        ))}
+                      </datalist>
+                    ) : null}
+                  </div>
+                );
+              })()}
               <div className="space-y-1">
                 <Label>Contact</Label>
                 <select
@@ -1661,6 +1767,58 @@ export function QueryDetailView({
               </Button>
               <Button type="submit" disabled={submitting}>
                 {submitting ? "Saving..." : "Log Interaction"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={profileOpen} onOpenChange={setProfileOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>
+              Tag {query.leadSource.name} Profile — {query.queryCode}
+            </DialogTitle>
+            <DialogDescription>
+              Attribute this query and any linked deal or launched project to a specific{" "}
+              {query.leadSource.name} profile without altering commercial terms.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveSourceProfile} className="space-y-3">
+            {formError ? (
+              <div className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {formError}
+              </div>
+            ) : null}
+            <div className="space-y-1">
+              <Label htmlFor="tag-profile-input">{query.leadSource.name} Profile Name *</Label>
+              <Input
+                id="tag-profile-input"
+                required
+                minLength={2}
+                maxLength={120}
+                list="tag-query-profile-suggestions"
+                value={profileInput}
+                onChange={(e) => setProfileInput(e.target.value)}
+                placeholder={`e.g., DoptorTech ${query.leadSource.name} Studio`}
+              />
+              {(metadata?.sourceProfiles ?? []).filter((p) => p.leadSourceId === query.leadSource.id)
+                .length > 0 ? (
+                <datalist id="tag-query-profile-suggestions">
+                  {(metadata?.sourceProfiles ?? [])
+                    .filter((p) => p.leadSourceId === query.leadSource.id)
+                    .map((sp) => (
+                      <option key={sp.profileName} value={sp.profileName} />
+                    ))}
+                </datalist>
+              ) : null}
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setProfileOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? "Saving..." : "Save Profile"}
               </Button>
             </DialogFooter>
           </form>

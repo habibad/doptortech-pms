@@ -145,6 +145,9 @@ export default function SalesReportsPage() {
                       <div className="mt-1 flex justify-between text-muted-foreground">
                         <span>
                           {ls.queriesCount} queries · {ls.qualifiedCount} qualified · {ls.confirmedDealsCount} won
+                          {typeof ls.projectsLaunchedCount === "number"
+                            ? ` · ${ls.projectsLaunchedCount} projects`
+                            : ""}
                         </span>
                         <span>
                           Cohort: {formatPctOrNa(ls.cohortConversionPercent)} · Op:{" "}
@@ -265,6 +268,60 @@ export default function SalesReportsPage() {
               </CardContent>
             </Card>
           </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Fiverr &amp; Upwork Profile Tracking</CardTitle>
+              <CardDescription>
+                Profile-level breakdown of incoming client queries, confirmed deals, launched projects, and revenue
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="overflow-x-auto">
+              {(report.byLeadSourceProfile ?? []).length === 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  No Fiverr or Upwork queries/deals recorded in this period.
+                </p>
+              ) : (
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b text-muted-foreground">
+                    <tr>
+                      <th className="py-2 pr-3">Source</th>
+                      <th className="py-2 pr-3">Profile Name</th>
+                      <th className="py-2 pr-3">Queries</th>
+                      <th className="py-2 pr-3">Qualified</th>
+                      <th className="py-2 pr-3">Won Deals</th>
+                      <th className="py-2 pr-3">Projects Launched</th>
+                      <th className="py-2 pr-3">Revenue</th>
+                      <th className="py-2">Conv. (Cohort / Op)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {(report.byLeadSourceProfile ?? []).map((row) => (
+                      <tr key={`${row.leadSourceId}:${row.profileName}`}>
+                        <td className="py-2 pr-3">
+                          <Badge variant="outline">{row.leadSourceName}</Badge>
+                        </td>
+                        <td className="py-2 pr-3 font-medium">{row.profileName}</td>
+                        <td className="py-2 pr-3 tabular-nums">{row.queriesCount}</td>
+                        <td className="py-2 pr-3 tabular-nums">{row.qualifiedCount}</td>
+                        <td className="py-2 pr-3 font-semibold tabular-nums">
+                          {row.confirmedDealsCount}
+                        </td>
+                        <td className="py-2 pr-3 tabular-nums">{row.projectsLaunchedCount}</td>
+                        <td className="py-2 pr-3 font-semibold tabular-nums">
+                          {formatCurrency(row.confirmedBudget, report.window.currency)}
+                        </td>
+                        <td className="py-2 tabular-nums text-muted-foreground">
+                          {formatPctOrNa(row.cohortConversionPercent)} /{" "}
+                          {formatPctOrNa(row.operationalConversionPercent)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </CardContent>
+          </Card>
 
           <Card>
             <CardHeader>

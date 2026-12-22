@@ -121,6 +121,7 @@ export const queryListQuerySchema = paginationSchema.extend({
   search: z.string().trim().max(120).optional(),
   status: queryStatusSchema.optional(),
   leadSourceId: idSchema.optional(),
+  sourceProfileName: z.string().trim().max(120).optional(),
   clientId: idSchema.optional(),
   assignedEmployeeId: idSchema.optional(),
 });
@@ -132,6 +133,7 @@ export const createQuerySchema = z.object({
     .transform((v) => (typeof v === "string" && v.length > 0 ? v : null))
     .optional(),
   leadSourceId: idSchema,
+  sourceProfileName: optionalShortText(120),
   subject: z
     .string()
     .trim()
@@ -163,6 +165,7 @@ export const updateQuerySchema = z.object({
     .transform((v) => (typeof v === "string" && v.length > 0 ? v : null))
     .optional(),
   leadSourceId: idSchema,
+  sourceProfileName: optionalShortText(120),
   subject: z
     .string()
     .trim()
@@ -191,6 +194,14 @@ export const assignQuerySalesSchema = z.object({
   notes: optionalShortText(500),
 });
 
+export const updateQuerySourceProfileSchema = z.object({
+  sourceProfileName: z
+    .string()
+    .trim()
+    .min(2, "Profile name must be at least 2 characters.")
+    .max(120, "Profile name must not exceed 120 characters."),
+});
+
 export const transitionQueryStatusSchema = z.object({
   status: queryStatusSchema,
   reason: optionalShortText(500),
@@ -206,4 +217,5 @@ export type QueryListQueryInput = z.input<typeof queryListQuerySchema>;
 export type CreateQueryInput = z.input<typeof createQuerySchema>;
 export type UpdateQueryInput = z.input<typeof updateQuerySchema>;
 export type AssignQuerySalesInput = z.input<typeof assignQuerySalesSchema>;
+export type UpdateQuerySourceProfileInput = z.input<typeof updateQuerySourceProfileSchema>;
 export type TransitionQueryStatusInput = z.input<typeof transitionQueryStatusSchema>;

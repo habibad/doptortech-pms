@@ -706,7 +706,7 @@ export async function approveCancellation(
     if (existing.project.status !== "CANCELLED") {
       await tx.project.update({
         where: { id: existing.projectId },
-        data: { status: "CANCELLED" },
+        data: { status: "CANCELLED", cancelledAt: now },
       });
 
       await tx.projectStatusHistory.create({

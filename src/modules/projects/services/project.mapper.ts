@@ -53,7 +53,14 @@ export function toProjectSummaryDto(record: ProjectSummaryRecord): ProjectSummar
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
     client: record.client,
-    deal: record.deal,
+    deal: {
+      id: record.deal.id,
+      dealCode: record.deal.dealCode,
+      status: record.deal.status,
+      queryId: record.deal.queryId,
+    },
+    leadSourceName: record.deal.query?.leadSource?.name ?? null,
+    sourceProfileName: record.deal.query?.sourceProfileName ?? null,
     services: record.services.map((s) => ({
       id: s.id,
       serviceId: s.serviceId,

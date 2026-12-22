@@ -29,6 +29,7 @@ export async function GET(request: Request) {
       search: optionalParam(searchParams.get("search")),
       status: optionalParam(searchParams.get("status")) as never,
       leadSourceId: optionalParam(searchParams.get("leadSourceId")),
+      sourceProfileName: optionalParam(searchParams.get("sourceProfileName")),
       clientId: optionalParam(searchParams.get("clientId")),
       assignedEmployeeId: optionalParam(searchParams.get("assignedEmployeeId")),
       page: optionalParam(searchParams.get("page")) as never,
