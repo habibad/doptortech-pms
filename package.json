@@ -25,9 +25,6 @@
     "notifications:process": "tsx --conditions=react-server scripts/process-notifications.ts",
     "smtp:verify": "tsx --conditions=react-server scripts/verify-smtp.ts",
     "env:check": "tsx --conditions=react-server scripts/check-env.ts",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "test:e2e": "playwright test",
     "postinstall": "prisma generate"
   },
   "dependencies": {

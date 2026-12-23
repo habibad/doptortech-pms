@@ -1,85 +1,103 @@
-# DoptorTech PMS
+# DoptorTech Agency PMS
 
-Centralized agency **Project Management System** technical foundation (Phase 1).
-
-This repository establishes the Next.js App Router architecture, TypeScript strict configuration, Tailwind CSS v4 + shadcn/ui component primitives, Prisma ORM 7 + PostgreSQL driver adapter configuration, environment validation, testing setup, and code quality tooling. Business UI and domain workflows are deferred to subsequent phases.
+Production Project Management System built with Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, Prisma ORM 7, and PostgreSQL.
 
 ## Technology Stack
 
-- **Framework:** Next.js `16.5.1` (App Router, Cache Components enabled)
-- **UI Library:** React `19.3.1`
-- **Language:** TypeScript `5.9.3` (strict mode)
-- **Styling & UI Primitives:** Tailwind CSS `4.3.3` (`@tailwindcss/turbopack`), `shadcn/ui`, `lucide-react`
-- **Database & ORM:** PostgreSQL + Prisma ORM `7.10.1` (`prisma-client` generator, `@prisma/adapter-pg`, `pg`, `dotenv`)
-- **Validation:** Zod `4.6.7`
-- **Code Quality:** ESLint `10`, Prettier `3.10.2`, `eslint-config-prettier`
-- **Testing:** Vitest `5.1.2`, React Testing Library, Playwright `1.65.2`
+- **Framework:** Next.js `16.5.1` (App Router, Cache Components & Partial Prefetching enabled)
+- **UI Library:** React `19.3.1`, Tailwind CSS `4.3.3`, `shadcn/ui`, `lucide-react`
+- **Database & ORM:** PostgreSQL + Prisma ORM `7.10.1` (`@prisma/adapter-pg`, `pg`)
+- **Validation & Security:** Zod `4.6.7`, Argon2id password hashing, SHA-256 server-side sessions, database-driven RBAC, origin/CSRF validation, rate limiting, and CSP/security headers
 
 ## Prerequisites
 
-- **Node.js:** `v24.15.0+` (verified on `v24.22.0` LTS)
-- **npm:** `11.x`
-- **PostgreSQL:** Local or accessible PostgreSQL server (PostgreSQL 17 detected on Windows)
+- **Node.js:** `>=24.0.0 <25.0.0` (LTS v24)
+- **PostgreSQL:** PostgreSQL 15+ (local on VPS or managed PostgreSQL with SSL)
+- **Reverse Proxy (VPS Production):** Nginx or Caddy with HTTPS (Let's Encrypt)
 
-## Installation
+## Production VPS Deployment (GitHub → Ubuntu VPS)
 
-1. Install dependencies (automatically runs `prisma generate` via `postinstall`):
+1. **Clone from GitHub & install dependencies:**
 
    ```bash
-   npm install
+   git clone <YOUR_GITHUB_REPO_URL> doptortech-pms
+   cd doptortech-pms
+   npm ci
    ```
 
-2. Configure environment variables:
+   (`postinstall` runs `prisma generate` automatically.)
 
-   Copy `.env.example` to `.env` if `.env` does not exist, and set your PostgreSQL connection string:
+2. **Create `.env` from `.env.example` and configure production values:**
 
-   ```env
-   DATABASE_URL="postgresql://USER:PASSWORD@localhost:5432/doptortech_pms?schema=public"
-   NODE_ENV=development
-   NEXT_PUBLIC_APP_NAME="DoptorTech PMS"
+   ```bash
+   cp .env.example .env
    ```
 
-   Never commit `.env` or expose `DATABASE_URL` in client-side code or `NEXT_PUBLIC_*` variables.
+   Required production settings in `.env`:
 
-## Development Commands
+   - `NODE_ENV=production`
+   - `DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/doptortech_pms?schema=public"` (add `?sslmode=verify-full` for remote/managed PostgreSQL)
+   - `APP_ORIGIN="https://your-domain.com"`
+   - `AUTH_RATE_LIMIT_SECRET="<at least 32 random chars>"` (generate with `openssl rand -hex 32`)
+   - `AUTH_TRUST_PROXY=true` and `AUTH_TRUSTED_PROXY_HOPS=1` (when behind Nginx/Caddy)
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` (optional; leave blank if email delivery is disabled)
+   - `REPORTING_TIMEZONE="Asia/Dhaka"` and `REPORTING_CURRENCY="USD"`
+
+   > Never commit `.env` to Git. Keep `AUTH_EXPOSE_DEV_RESET_TOKEN=false`.
+
+3. **Apply Prisma migrations & seed baseline RBAC/lookup data:**
+
+   ```bash
+   npm run db:migrate:deploy
+   npm run db:seed
+   ```
+
+4. **Provision the initial `ADMIN_CEO` account (if starting from an empty database):**
+
+   ```bash
+   npm run auth:provision-admin
+   ```
+
+5. **Run production preflight checks, verify SMTP (if configured), and build:**
+
+   ```bash
+   npm run env:check
+   npm run smtp:verify
+   npm run build
+   ```
+
+6. **Start the production server (e.g., via PM2 or systemd on port `3000` behind Nginx HTTPS):**
+
+   ```bash
+   npm run start
+   ```
+
+   Optional background cron (every 5–15 minutes) for email outbox retries and daily deadline/high-priority scans:
+
+   ```bash
+   npm run notifications:process
+   ```
+
+## Operational Commands
 
 ```bash
-npm run dev          # Start Next.js development server
-npm run build        # Create production build
-npm run start        # Run production server
-npm run lint         # Run ESLint across the repository
-npm run typecheck    # Run TypeScript type checking (`tsc --noEmit`)
-npm run format       # Format codebase with Prettier
-npm run format:check # Verify formatting without modifying files
-```
-
-## Database & Prisma Commands
-
-```bash
-npm run db:validate       # Validate prisma/schema.prisma
-npm run db:generate       # Generate Prisma Client to src/generated/prisma
-npm run db:migrate        # Create and apply development migrations
-npm run db:migrate:deploy # Apply pending migrations in production
-npm run db:studio         # Open Prisma Studio
-npm run db:seed           # Run prisma/seed.ts
-npm run db:test           # Verify PostgreSQL connectivity (SELECT 1)
+npm run dev                   # Start Next.js development server
+npm run build                 # Create production build
+npm run start                 # Start production server
+npm run lint                  # Run ESLint
+npm run typecheck             # Run Next typegen + TypeScript strict check
+npm run format:check          # Verify Prettier formatting
+npm run db:validate           # Validate prisma/schema.prisma
+npm run db:generate           # Generate Prisma Client to src/generated/prisma
+npm run db:migrate:deploy     # Apply pending migrations in production
+npm run db:seed               # Seed roles, permissions, lookup tables & KPI formulas
+npm run db:test               # Verify PostgreSQL connectivity (SELECT 1)
+npm run env:check             # Validate production environment configuration
+npm run smtp:verify           # Verify SMTP connection & credentials
+npm run auth:provision-admin  # Provision initial ADMIN_CEO user interactively
+npm run notifications:process # Scan reminders & process pending email outbox
 ```
 
 ## Health Check Endpoint
 
-- `GET /api/health` returns application status, environment name, UTC timestamp, and safe database connectivity status (`200` when connected, `503` when unconfigured or unavailable) without exposing credentials, paths, or stack traces.
-
-## Testing Commands
-
-```bash
-npm test             # Run unit and integration tests with Vitest
-npm run test:watch   # Run Vitest in watch mode
-npm run test:e2e     # Run Playwright end-to-end tests
-```
-
-## Further Documentation
-
-- [Architecture Guide](docs/architecture.md)
-- [Database Setup Guide](docs/database-setup.md)
-- [Development Guide](docs/development-guide.md)
-- [Coding Standards](docs/coding-standards.md)
+- `GET /api/health` returns `{ status, timestamp, database }` (`200` when connected, `503` when database connectivity fails) without exposing secrets or stack traces.
